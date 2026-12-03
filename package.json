@@ -1,0 +1,37 @@
+{
+  "name": "trace",
+  "private": true,
+  "version": "0.1.1",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "build": "npm run check && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "prepare:engine": "node scripts/prepare-engine.mjs",
+    "prepare:runtime": "node scripts/build-perl.mjs",
+    "verify:engine": "node scripts/verify-engine.mjs",
+    "verify:package": "node scripts/verify-package.mjs",
+    "test:packaging": "node --test scripts/packaging.test.mjs",
+    "tauri": "node scripts/tauri.mjs",
+    "desktop:dev": "npm run prepare:runtime && npm run prepare:engine && npm run tauri -- dev",
+    "desktop:build": "npm run prepare:runtime && npm run prepare:engine && npm run tauri -- build"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.0.0",
+    "@tauri-apps/plugin-dialog": "^2.0.0"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^5.0.0",
+    "@tauri-apps/cli": "2.12.4",
+    "svelte": "^5.0.0",
+    "svelte-check": "^4.0.0",
+    "typescript": "~5.8.3",
+    "vite": "^6.0.0"
+  },
+  "optionalDependencies": {
+    "exiftool-vendored.exe": "13.59.3",
+    "exiftool-vendored.pl": "13.59.3"
+  }
+}
