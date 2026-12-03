@@ -14,6 +14,72 @@ use wait_timeout::ChildExt;
 
 const MAX_FILE_BYTES: u64 = 200 * 1024 * 1024;
 const MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
+/// Larger originals are previewed through an embedded thumbnail instead.
+const MAX_PREVIEW_BYTES: u64 = 48 * 1024 * 1024;
+const MAX_COLLECTED_FILES: usize = 2000;
+const MAX_FOLDER_DEPTH: usize = 8;
+
+/// Supported containers. ExifTool reports the real type, which must match the extension.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Format {
+    Jpeg,
+    Png,
+    Webp,
+    Tiff,
+    Gif,
+    Heic,
+    Avif,
+}
+
+impl Format {
+    pub fn from_path(path: &Path) -> Option<Self> {
+        let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+        Some(match extension.as_str() {
+            "jpg" | "jpeg" => Self::Jpeg,
+            "png" => Self::Png,
+            "webp" => Self::Webp,
+            "tif" | "tiff" => Self::Tiff,
+            "gif" => Self::Gif,
+            "heic" | "heif" => Self::Heic,
+            "avif" => Self::Avif,
+            _ => return None,
+        })
+    }
+
+    fn accepts(self, file_type: &str) -> bool {
+        match self {
+            Self::Jpeg => file_type == "JPEG",
+            Self::Png => file_type == "PNG",
+            Self::Webp => matches!(file_type, "WEBP" | "Extended WEBP" | "Lossless WEBP"),
+            Self::Tiff => file_type == "TIFF",
+            Self::Gif => file_type == "GIF",
+            Self::Heic => matches!(file_type, "HEIC" | "HEIF"),
+            Self::Avif => file_type == "AVIF",
+        }
+    }
+
+    /// GIF viewers ignore orientation and GIF cannot hold EXIF, so it is not carried over.
+    fn keeps_orientation(self) -> bool {
+        self != Self::Gif
+    }
+
+    /// Formats a system web view can usually decode directly.
+    fn web_previewable(self) -> bool {
+        match self {
+            Self::Jpeg | Self::Png | Self::Webp | Self::Gif | Self::Avif => true,
+            Self::Heic => cfg!(target_os = "macos"),
+            Self::Tiff => false,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectedPaths {
+    files: Vec<String>,
+    skipped: usize,
+    truncated: bool,
+}
 
 #[derive(Clone)]
 pub struct Engine {
@@ -40,6 +106,8 @@ pub struct ImageInfo {
     name: String,
     size: u64,
     format: String,
+    width: Option<u64>,
+    height: Option<u64>,
     entries: Vec<MetadataEntry>,
     sensitive_count: usize,
     location_count: usize,
@@ -51,6 +119,10 @@ pub struct ImageInfo {
 pub struct CleanResult {
     output_path: String,
     remaining_sensitive: usize,
+    /// Fields that were present in the source and are absent from the copy.
+    removed: usize,
+    /// True when ExifTool hashed the image data before and after and both matched.
+    pixels_verified: bool,
     warnings: Vec<String>,
 }
 
@@ -156,12 +228,17 @@ impl Engine {
         Ok(out)
     }
 
-    fn read_metadata(&self, path: &Path) -> Result<Map<String, Value>, String> {
-        let args = ["-json", "-G1", "-s", "-n", "-charset", "filename=UTF8"]
+    fn read_metadata(&self, path: &Path, with_hash: bool) -> Result<Map<String, Value>, String> {
+        let mut args: Vec<OsString> = ["-json", "-G1", "-s", "-n", "-charset", "filename=UTF8"]
             .map(OsString::from)
-            .into_iter()
-            .chain([path.as_os_str().to_owned()])
-            .collect::<Vec<_>>();
+            .into();
+        if with_hash {
+            // Hash only the image data, so metadata edits must leave it identical.
+            args.extend(
+                ["-all", "-ImageDataHash", "-api", "ImageHashType=SHA256"].map(OsString::from),
+            );
+        }
+        args.push(path.as_os_str().to_owned());
         let bytes = self.execute(&args)?;
         let mut parsed: Vec<Map<String, Value>> = serde_json::from_slice(&bytes)
             .map_err(|e| format!("Некоректна відповідь ExifTool: {e}"))?;
@@ -174,10 +251,34 @@ impl Engine {
 
     pub fn inspect(&self, input: &Path) -> Result<ImageInfo, String> {
         let _guard = self.worker.lock().map_err(|_| "Двигун недоступний")?;
-        let path = validate_image(input)?;
-        let metadata = self.read_metadata(&path)?;
-        confirm_format(&path, &metadata)?;
+        let (path, format) = validate_image(input)?;
+        let metadata = self.read_metadata(&path, false)?;
+        confirm_format(format, &path, &metadata)?;
         Ok(image_info(&path, metadata))
+    }
+
+    /// Bytes for an on-screen preview: the original when a web view can decode it,
+    /// otherwise an embedded JPEG preview or thumbnail if the file carries one.
+    pub fn preview(&self, input: &Path) -> Result<Vec<u8>, String> {
+        let (path, format) = validate_image(input)?;
+        let size = fs::metadata(&path).map_err(|e| e.to_string())?.len();
+        if format.web_previewable() && size <= MAX_PREVIEW_BYTES {
+            return fs::read(&path).map_err(|e| format!("Не вдалося прочитати файл: {e}"));
+        }
+        let _guard = self.worker.lock().map_err(|_| "Двигун недоступний")?;
+        for tag in ["-PreviewImage", "-JpgFromRaw", "-ThumbnailImage"] {
+            let args = ["-b", tag]
+                .map(OsString::from)
+                .into_iter()
+                .chain([path.as_os_str().to_owned()])
+                .collect::<Vec<_>>();
+            if let Ok(bytes) = self.execute(&args) {
+                if bytes.starts_with(&[0xff, 0xd8]) {
+                    return Ok(bytes);
+                }
+            }
+        }
+        Err("Попередній перегляд недоступний для цього файлу".into())
     }
 
     pub fn clean(&self, input: &Path, output: &Path, mode: &str) -> Result<CleanResult, String> {
@@ -185,7 +286,7 @@ impl Engine {
             return Err("Невідомий режим очищення".into());
         }
         let _guard = self.worker.lock().map_err(|_| "Двигун недоступний")?;
-        let source = validate_image(input)?;
+        let (source, format) = validate_image(input)?;
         let output = output
             .canonicalize()
             .map_err(|_| "Папка результату не існує")?;
@@ -208,16 +309,36 @@ impl Engine {
         )
         .map_err(|e| e.to_string())?;
         let temporary = temporary.into_temp_path();
-        let before = self.read_metadata(&temporary)?;
-        confirm_format(&source, &before)?;
+        let before = self.read_metadata(&temporary, true)?;
+        confirm_format(format, &source, &before)?;
         if before.contains_key("ExifTool:Warning") {
             return Err(
                 "Файл має попередження ExifTool. Очищення зупинено; оригінал не змінено.".into(),
             );
         }
+        let before_orientation = if format.keeps_orientation() {
+            orientation(&before)?
+        } else {
+            None
+        };
         let mut args: Vec<OsString> = vec!["-overwrite_original".into()];
+        if format == Format::Tiff {
+            // TIFF keeps IFD0 as the image directory, so `-all=` reports a minor
+            // warning and leaves its descriptive tags. They are removed one by one
+            // below; the re-read afterwards is what decides whether the copy is clean.
+            args.push("-m".into());
+        }
         if mode == "private" {
             args.push("-all=".into());
+            if format == Format::Tiff {
+                for key in before.keys() {
+                    if let Some((group, name)) = key.split_once(':') {
+                        if is_image_directory(group) && is_sensitive(group, name) {
+                            args.push(format!("-{group}:{name}=").into());
+                        }
+                    }
+                }
+            }
             let has_profile = before.keys().any(|key| key.starts_with("ICC"));
             let has_color_space = before.contains_key("ExifIFD:ColorSpace");
             if has_profile || has_color_space {
@@ -229,7 +350,7 @@ impl Engine {
                     args.push("-EXIF:ColorSpace".into());
                 }
             }
-            if let Some(orientation) = orientation(&before)? {
+            if let Some(orientation) = before_orientation {
                 args.push(format!("-EXIF:Orientation#={orientation}").into());
             }
         } else {
@@ -253,9 +374,9 @@ impl Engine {
         }
         args.push(temporary.as_os_str().to_owned());
         self.execute(&args)?;
-        let after = self.read_metadata(&temporary)?;
-        confirm_format(&source, &after)?;
-        if orientation(&before)? != orientation(&after)? {
+        let after = self.read_metadata(&temporary, true)?;
+        confirm_format(format, &source, &after)?;
+        if format.keeps_orientation() && before_orientation != orientation(&after)? {
             return Err("Орієнтація зображення змінилася. Копію не збережено.".into());
         }
         for (key, value) in &before {
@@ -263,7 +384,22 @@ impl Engine {
                 return Err("Колірний профіль змінився. Копію не збережено.".into());
             }
         }
+        let before_hash = image_hash(&before);
+        let pixels_verified = match (before_hash, image_hash(&after)) {
+            (Some(old), Some(new)) if old == new => true,
+            (Some(_), _) => {
+                return Err("Дані зображення змінилися. Копію не збережено.".into());
+            }
+            (None, _) => false,
+        };
+        let before_keys = image_info(&temporary, before).entries;
         let info = image_info(&temporary, after);
+        let removed = before_keys
+            .iter()
+            .filter(|old| {
+                old.group != "Composite" && !info.entries.iter().any(|e| e.key == old.key)
+            })
+            .count();
         let remaining = if mode == "private" {
             info.sensitive_count
         } else {
@@ -288,8 +424,10 @@ impl Engine {
             match temporary.persist_noclobber(&destination) {
                 Ok(()) => {
                     return Ok(CleanResult {
-                        output_path: destination.to_string_lossy().into_owned(),
+                        output_path: plain_path(&destination),
                         remaining_sensitive: info.sensitive_count,
+                        removed,
+                        pixels_verified,
                         warnings: info.warnings,
                     })
                 }
@@ -334,51 +472,135 @@ fn orientation(metadata: &Map<String, Value>) -> Result<Option<u64>, String> {
     Ok(result)
 }
 
-fn validate_image(input: &Path) -> Result<PathBuf, String> {
+fn validate_image(input: &Path) -> Result<(PathBuf, Format), String> {
     let path = input
         .canonicalize()
         .map_err(|e| format!("Файл недоступний: {e}"))?;
-    let extension = path
-        .extension()
-        .and_then(|s| s.to_str())
-        .unwrap_or("")
-        .to_lowercase();
-    if !matches!(extension.as_str(), "jpg" | "jpeg" | "png" | "webp") {
-        return Err("Підтримуються JPEG, PNG і WebP".into());
-    }
+    let format =
+        Format::from_path(&path).ok_or("Підтримуються JPEG, PNG, WebP, TIFF, GIF, HEIC та AVIF")?;
     let file = fs::metadata(&path).map_err(|e| e.to_string())?;
     if !file.is_file() {
         return Err("Потрібен звичайний файл".into());
     }
     if file.len() > MAX_FILE_BYTES {
-        return Err("Ліміт першої версії — 200 МБ на зображення".into());
+        return Err("Ліміт — 200 МБ на зображення".into());
     }
-    Ok(path)
+    Ok((path, format))
 }
 
-fn confirm_format(path: &Path, metadata: &Map<String, Value>) -> Result<(), String> {
+fn confirm_format(
+    format: Format,
+    path: &Path,
+    metadata: &Map<String, Value>,
+) -> Result<(), String> {
     let actual = metadata
         .get("File:FileType")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let extension = path
-        .extension()
-        .and_then(|s| s.to_str())
-        .unwrap_or("")
-        .to_lowercase();
-    let expected = match extension.as_str() {
-        "jpg" | "jpeg" => "JPEG",
-        "png" => "PNG",
-        "webp" => "WEBP",
-        _ => "",
-    };
-    let matches = actual == expected
-        || (expected == "WEBP" && matches!(actual, "Extended WEBP" | "Lossless WEBP"));
-    if !matches {
+    if !format.accepts(actual) {
+        let extension = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_lowercase();
         return Err(format!(
             "Вміст файлу ({actual}) не відповідає розширенню ({extension})"
         ));
     }
+    Ok(())
+}
+
+fn image_hash(metadata: &Map<String, Value>) -> Option<&str> {
+    metadata
+        .iter()
+        .find(|(key, _)| key.ends_with(":ImageDataHash"))
+        .and_then(|(_, value)| value.as_str())
+        .filter(|hash| !hash.is_empty())
+}
+
+/// TIFF image directories: IFD0, IFD1… and SubIFD, SubIFD1…
+fn is_image_directory(group: &str) -> bool {
+    let digits = |rest: &str| rest.chars().all(|c| c.is_ascii_digit());
+    group
+        .strip_prefix("IFD")
+        .is_some_and(|rest| !rest.is_empty() && digits(rest))
+        || group.strip_prefix("SubIFD").is_some_and(digits)
+}
+
+/// Windows canonical paths start with `\\?\`; show and pass on the ordinary form.
+pub fn plain_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned()
+}
+
+/// Expands dropped or chosen folders into supported image files.
+/// Hidden entries and symbolic links are skipped; the walk is bounded.
+pub fn collect_images(inputs: &[PathBuf]) -> CollectedPaths {
+    let mut result = CollectedPaths {
+        files: Vec::new(),
+        skipped: 0,
+        truncated: false,
+    };
+    let mut stack: Vec<(PathBuf, usize)> = inputs.iter().map(|p| (p.clone(), 0)).collect();
+    stack.reverse();
+    while let Some((path, depth)) = stack.pop() {
+        if result.files.len() >= MAX_COLLECTED_FILES {
+            result.truncated = true;
+            break;
+        }
+        let Ok(kind) = fs::symlink_metadata(&path) else {
+            result.skipped += 1;
+            continue;
+        };
+        if kind.is_dir() {
+            if depth >= MAX_FOLDER_DEPTH {
+                result.truncated = true;
+                continue;
+            }
+            let Ok(read) = fs::read_dir(&path) else {
+                result.skipped += 1;
+                continue;
+            };
+            let mut children: Vec<PathBuf> = read
+                .filter_map(Result::ok)
+                .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+                .map(|e| e.path())
+                .collect();
+            children.sort();
+            stack.extend(children.into_iter().rev().map(|child| (child, depth + 1)));
+        } else if kind.is_file() && Format::from_path(&path).is_some() {
+            result.files.push(path.to_string_lossy().into_owned());
+        } else if depth == 0 || kind.is_file() {
+            result.skipped += 1;
+        }
+    }
+    result
+}
+
+/// Opens the system file manager with the file selected (or its folder on Linux).
+pub fn reveal(path: &Path) -> Result<(), String> {
+    let path = path.canonicalize().map_err(|_| "Файл уже не існує")?;
+    let shown = PathBuf::from(plain_path(&path));
+    #[cfg(windows)]
+    let status = {
+        use std::os::windows::process::CommandExt;
+        // Windows paths cannot contain quotes, so this argument is unambiguous.
+        Command::new("explorer.exe")
+            .raw_arg(format!("/select,\"{}\"", shown.display()))
+            .spawn()
+    };
+    #[cfg(target_os = "macos")]
+    let status = Command::new("open").arg("-R").arg(&shown).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let status = Command::new("xdg-open")
+        .arg(shown.parent().unwrap_or(&shown))
+        .spawn();
+    let mut child = status.map_err(|e| format!("Не вдалося відкрити файловий менеджер: {e}"))?;
+    // Reap the helper process without blocking the command.
+    thread::spawn(move || child.wait());
     Ok(())
 }
 
@@ -402,6 +624,10 @@ fn is_location(group: &str, name: &str) -> bool {
 }
 
 fn is_sensitive(group: &str, name: &str) -> bool {
+    // JPEG COM segments and GIF comment extensions are reported in the File group.
+    if group == "File" && name == "Comment" {
+        return true;
+    }
     if matches!(group, "System" | "File" | "ExifTool" | "Composite" | "JFIF") {
         return false;
     }
@@ -409,10 +635,60 @@ fn is_sensitive(group: &str, name: &str) -> bool {
     if group.starts_with("ICC") {
         return false;
     }
-    if group == "IFD0"
+    if is_image_directory(group) && is_image_structure(name) {
+        return false;
+    }
+    // HEIF/AVIF boxes (brands, item properties, codec configuration) describe how
+    // to decode the picture and cannot be removed. Treat them as technical unless
+    // the tag name points at personal or descriptive content.
+    if matches!(group, "QuickTime" | "Meta") {
+        if matches!(name, "HandlerDescription" | "ContentDescribes") {
+            return false;
+        }
+        let lower = name.to_ascii_lowercase();
+        return [
+            "date",
+            "time",
+            "make",
+            "model",
+            "software",
+            "author",
+            "artist",
+            "creator",
+            "copyright",
+            "gps",
+            "location",
+            "comment",
+            "description",
+            "title",
+            "serial",
+            "owner",
+            "user",
+            "keyword",
+            "content",
+            "name",
+            "rating",
+            "label",
+            "encoder",
+        ]
+        .iter()
+        .any(|word| lower.contains(word));
+    }
+    if group == "GIF"
         && matches!(
             name,
-            "Orientation" | "XResolution" | "YResolution" | "ResolutionUnit" | "YCbCrPositioning"
+            "GIFVersion"
+                | "ImageWidth"
+                | "ImageHeight"
+                | "HasColorMap"
+                | "ColorResolutionDepth"
+                | "BitsPerPixel"
+                | "BackgroundColor"
+                | "AnimationIterations"
+                | "FrameCount"
+                | "Duration"
+                | "PixelAspectRatio"
+                | "TransparentColor"
         )
     {
         return false;
@@ -464,12 +740,67 @@ fn is_sensitive(group: &str, name: &str) -> bool {
     true
 }
 
+/// Tags that describe how TIFF/EXIF image data is laid out, not who made it.
+fn is_image_structure(name: &str) -> bool {
+    matches!(
+        name,
+        "ImageWidth"
+            | "ImageHeight"
+            | "BitsPerSample"
+            | "Compression"
+            | "PhotometricInterpretation"
+            | "Orientation"
+            | "SamplesPerPixel"
+            | "RowsPerStrip"
+            | "StripOffsets"
+            | "StripByteCounts"
+            | "PlanarConfiguration"
+            | "XResolution"
+            | "YResolution"
+            | "ResolutionUnit"
+            | "YCbCrPositioning"
+            | "YCbCrSubSampling"
+            | "YCbCrCoefficients"
+            | "ReferenceBlackWhite"
+            | "TileWidth"
+            | "TileLength"
+            | "TileOffsets"
+            | "TileByteCounts"
+            | "Predictor"
+            | "ExtraSamples"
+            | "SampleFormat"
+            | "FillOrder"
+            | "SubfileType"
+            | "OldSubfileType"
+            | "ColorMap"
+            | "TransferFunction"
+            | "WhitePoint"
+            | "PrimaryChromaticities"
+            | "JPEGTables"
+            | "InkSet"
+            | "NumberOfInks"
+            | "DotRange"
+            | "Threshholding"
+            | "CellWidth"
+            | "CellLength"
+            | "MinSampleValue"
+            | "MaxSampleValue"
+    )
+}
+
 fn image_info(path: &Path, metadata: Map<String, Value>) -> ImageInfo {
     let format = metadata
         .get("File:FileType")
         .and_then(Value::as_str)
         .unwrap_or("?")
         .to_owned();
+    let dimensions = metadata
+        .get("Composite:ImageSize")
+        .and_then(Value::as_str)
+        .and_then(|size| {
+            let (w, h) = size.split_once([' ', 'x'])?;
+            Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
+        });
     let warnings = metadata
         .iter()
         .filter(|(k, _)| k.ends_with(":Warning") || k.ends_with(":Error"))
@@ -482,6 +813,7 @@ fn image_info(path: &Path, metadata: Map<String, Value>) -> ImageInfo {
             if matches!(group, "System" | "ExifTool")
                 || key == "File:Directory"
                 || key == "File:FileName"
+                || name == "ImageDataHash"
             {
                 return None;
             }
@@ -496,7 +828,9 @@ fn image_info(path: &Path, metadata: Map<String, Value>) -> ImageInfo {
         })
         .collect();
     ImageInfo {
-        path: path.to_string_lossy().into_owned(),
+        path: plain_path(path),
+        width: dimensions.map(|(w, _)| w),
+        height: dimensions.map(|(_, h)| h),
         name: path
             .file_name()
             .unwrap_or_default()
@@ -529,6 +863,8 @@ mod tests {
     fn personal_and_unknown_fields_are_sensitive_but_rendering_fields_are_not() {
         assert!(is_sensitive("IFD0", "Artist"));
         assert!(is_sensitive("PNG", "Comment"));
+        assert!(is_sensitive("File", "Comment"));
+        assert!(!is_sensitive("File", "FileType"));
         assert!(is_sensitive("XMP-custom", "UnknownPrivateField"));
         assert!(!is_sensitive("IFD0", "Orientation"));
         assert!(!is_sensitive("ICC-header", "ProfileVersion"));
@@ -674,10 +1010,220 @@ mod tests {
     }
 
     #[test]
+    fn new_format_fields_are_classified() {
+        assert!(!is_sensitive("IFD0", "StripOffsets"));
+        assert!(!is_sensitive("IFD2", "BitsPerSample"));
+        assert!(is_sensitive("IFD0", "Artist"));
+        assert!(is_sensitive("IFD0", "Make"));
+        assert!(!is_sensitive("GIF", "AnimationIterations"));
+        assert!(is_sensitive("GIF", "Comment"));
+        assert!(!is_sensitive("QuickTime", "ImageSpatialExtent"));
+        assert!(!is_sensitive("QuickTime", "HandlerDescription"));
+        assert!(is_sensitive("QuickTime", "CreateDate"));
+        assert!(is_sensitive("QuickTime", "Make"));
+        assert!(is_image_directory("IFD0") && is_image_directory("SubIFD1"));
+        assert!(!is_image_directory("IFD") && !is_image_directory("ExifIFD"));
+        assert_eq!(
+            plain_path(Path::new(r"\\?\C:\Фото\a.jpg")),
+            r"C:\Фото\a.jpg"
+        );
+        assert_eq!(
+            plain_path(Path::new(r"\\?\UNC\srv\share\a.jpg")),
+            r"\\srv\share\a.jpg"
+        );
+        assert_eq!(Format::from_path(Path::new("x.HEIF")), Some(Format::Heic));
+        assert_eq!(Format::from_path(Path::new("x.bmp")), None);
+    }
+
+    /// Image descriptors, LZW data and graphic control blocks of a GIF:
+    /// everything that affects rendering, without comments or XMP.
+    fn gif_payload(bytes: &[u8]) -> Vec<u8> {
+        let mut payload = Vec::new();
+        let packed = bytes[10];
+        let mut offset = 13;
+        if packed & 0x80 != 0 {
+            let table = 3 << ((packed & 7) + 1);
+            payload.extend_from_slice(&bytes[offset..offset + table]);
+            offset += table;
+        }
+        let skip_blocks = |mut offset: usize, keep: Option<&mut Vec<u8>>| {
+            let mut keep = keep;
+            while bytes[offset] != 0 {
+                let end = offset + 1 + bytes[offset] as usize;
+                if let Some(target) = keep.as_deref_mut() {
+                    target.extend_from_slice(&bytes[offset..end]);
+                }
+                offset = end;
+            }
+            offset + 1
+        };
+        while offset < bytes.len() {
+            match bytes[offset] {
+                0x21 => {
+                    let label = bytes[offset + 1];
+                    let keep = matches!(label, 0xf9);
+                    if keep {
+                        payload.push(label);
+                    }
+                    offset = skip_blocks(offset + 2, keep.then_some(&mut payload));
+                }
+                0x2c => {
+                    let packed = bytes[offset + 9];
+                    let mut end = offset + 10;
+                    if packed & 0x80 != 0 {
+                        end += 3 << ((packed & 7) + 1);
+                    }
+                    payload.extend_from_slice(&bytes[offset..end + 1]);
+                    offset = skip_blocks(end + 1, Some(&mut payload));
+                }
+                0x3b => break,
+                other => panic!("Unexpected GIF block {other:#x}"),
+            }
+        }
+        assert!(!payload.is_empty());
+        payload
+    }
+
+    #[test]
+    fn new_formats_are_cleaned_with_verified_image_data() {
+        let engine = test_engine();
+        for name in [
+            "sample.tif",
+            "sample.gif",
+            "animated.gif",
+            "sample.avif",
+            "sample.heic",
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let input = directory.path().join(format!("Знімок {name}"));
+            fs::copy(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures")
+                    .join(name),
+                &input,
+            )
+            .unwrap();
+            let gif = name.ends_with(".gif");
+            let mut tags: Vec<OsString> = vec![
+                "-overwrite_original".into(),
+                "-XMP-dc:Creator=Private Author".into(),
+                "-XMP-photoshop:City=Kyiv".into(),
+            ];
+            if gif {
+                tags.push("-Comment=private note".into());
+            } else {
+                tags.extend(
+                    [
+                        "-Artist=Private Author",
+                        "-Make=Camera Maker",
+                        "-GPSLatitude=50.45",
+                        "-GPSLatitudeRef=N",
+                        "-GPSLongitude=30.52",
+                        "-GPSLongitudeRef=E",
+                        "-Orientation#=6",
+                    ]
+                    .map(OsString::from),
+                );
+            }
+            tags.push(input.as_os_str().to_owned());
+            engine
+                .execute(&tags)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let original = fs::read(&input).unwrap();
+            let before = engine
+                .inspect(&input)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(before.sensitive_count >= 2, "{name}");
+            assert!(before.location_count > 0, "{name}");
+            assert!(before.width.is_some(), "{name}");
+
+            let output = directory.path().join("out");
+            fs::create_dir(&output).unwrap();
+            let result = engine
+                .clean(&input, &output, "private")
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(result.remaining_sensitive, 0, "{name}");
+            assert!(result.removed >= 2, "{name}");
+            assert_eq!(result.pixels_verified, !gif, "{name}");
+            assert_eq!(fs::read(&input).unwrap(), original, "{name}");
+            let cleaned = fs::read(&result.output_path).unwrap();
+            if gif {
+                assert_eq!(gif_payload(&original), gif_payload(&cleaned), "{name}");
+            }
+            let after = engine.inspect(Path::new(&result.output_path)).unwrap();
+            assert_eq!(
+                after.sensitive_count,
+                0,
+                "{name}: {:?}",
+                after
+                    .entries
+                    .iter()
+                    .filter(|e| e.sensitive)
+                    .map(|e| &e.key)
+                    .collect::<Vec<_>>()
+            );
+            if !gif {
+                assert!(
+                    after
+                        .entries
+                        .iter()
+                        .any(|e| e.name == "Orientation" && e.value == "6"),
+                    "{name}"
+                );
+            }
+
+            let location = engine.clean(&input, &output, "location").unwrap();
+            let after = engine.inspect(Path::new(&location.output_path)).unwrap();
+            assert_eq!(after.location_count, 0, "{name}");
+            assert!(
+                after.entries.iter().any(|e| e.value == "Private Author"),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn folders_expand_to_supported_images_and_previews_are_bounded() {
+        let engine = test_engine();
+        let directory = tempfile::tempdir().unwrap();
+        let nested = directory.path().join("Альбом/вкладена");
+        fs::create_dir_all(&nested).unwrap();
+        fs::create_dir_all(directory.path().join(".hidden")).unwrap();
+        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        fs::copy(
+            fixtures.join("sample.jpg"),
+            directory.path().join("Альбом/a.jpg"),
+        )
+        .unwrap();
+        fs::copy(fixtures.join("sample.tif"), nested.join("b.TIFF")).unwrap();
+        fs::copy(
+            fixtures.join("sample.png"),
+            directory.path().join(".hidden/c.png"),
+        )
+        .unwrap();
+        fs::write(directory.path().join("Альбом/notes.txt"), "x").unwrap();
+
+        let collected = collect_images(&[directory.path().to_path_buf()]);
+        assert_eq!(collected.files.len(), 2, "{:?}", collected.files);
+        assert_eq!(collected.skipped, 1);
+        assert!(!collected.truncated);
+
+        let jpeg = engine
+            .preview(&directory.path().join("Альбом/a.jpg"))
+            .unwrap();
+        assert!(jpeg.starts_with(&[0xff, 0xd8]));
+        // A tiny synthetic TIFF has no embedded preview, and a web view cannot decode it.
+        assert!(engine.preview(&nested.join("b.TIFF")).is_err());
+        assert!(engine
+            .preview(&directory.path().join("Альбом/notes.txt"))
+            .is_err());
+    }
+
+    #[test]
     fn unmarked_images_and_xmp_orientation_are_handled() {
         let engine = test_engine();
         let directory = tempfile::tempdir().unwrap();
-        for extension in ["jpg", "png", "webp"] {
+        for extension in ["jpg", "png", "webp", "tif", "gif", "avif", "heic"] {
             let input = directory.path().join(format!("plain.{extension}"));
             fs::copy(
                 PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -685,8 +1231,13 @@ mod tests {
                 &input,
             )
             .unwrap();
-            engine.clean(&input, directory.path(), "private").unwrap();
+            engine
+                .clean(&input, directory.path(), "private")
+                .unwrap_or_else(|e| panic!("{extension}: {e}"));
             engine.clean(&input, directory.path(), "location").unwrap();
+            if extension == "gif" {
+                continue;
+            }
             engine
                 .execute(&[
                     "-overwrite_original".into(),

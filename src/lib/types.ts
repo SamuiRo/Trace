@@ -12,6 +12,8 @@ export interface ImageInfo {
   name: string;
   size: number;
   format: string;
+  width: number | null;
+  height: number | null;
   entries: MetadataEntry[];
   sensitiveCount: number;
   locationCount: number;
@@ -21,14 +23,31 @@ export interface ImageInfo {
 export interface CleanResult {
   outputPath: string;
   remainingSensitive: number;
+  removed: number;
+  pixelsVerified: boolean;
   warnings: string[];
 }
+
+export interface CollectedPaths {
+  files: string[];
+  skipped: number;
+  truncated: boolean;
+}
+
+export type Mode = 'private' | 'location';
+export type Destination = 'beside' | 'folder';
+export type Theme = 'system' | 'light' | 'dark';
 
 export interface QueueItem {
   path: string;
   name: string;
   image?: ImageInfo;
   status: 'reading' | 'ready' | 'cleaning' | 'done' | 'error';
+  /** Which step failed, so retry knows whether to re-read or re-clean. */
+  failedStep?: 'read' | 'clean';
   error?: string;
-  outputPath?: string;
+  result?: CleanResult;
 }
+
+export const EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'tif', 'tiff', 'gif', 'heic', 'heif', 'avif'];
+export const FORMAT_LABEL = 'JPEG, PNG, WebP, TIFF, GIF, HEIC, AVIF';
