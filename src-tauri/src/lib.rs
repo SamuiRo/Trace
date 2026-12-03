@@ -1,6 +1,6 @@
 mod metadata;
 
-use metadata::{CleanResult, CollectedPaths, Engine, ImageInfo};
+use metadata::{CleanResult, CollectedPaths, Decoy, Engine, ImageInfo};
 use std::{path::PathBuf, sync::Mutex};
 use tauri::{ipc::Response, Manager, State};
 
@@ -29,10 +29,19 @@ async fn clean_image(
     path: String,
     output_dir: String,
     mode: String,
+    decoy: Option<Decoy>,
     state: State<'_, AppState>,
 ) -> Result<CleanResult, String> {
     let engine = engine(&state)?;
-    blocking(move || engine.clean(&PathBuf::from(path), &PathBuf::from(output_dir), &mode)).await
+    blocking(move || {
+        engine.clean(
+            &PathBuf::from(path),
+            &PathBuf::from(output_dir),
+            &mode,
+            decoy.as_ref(),
+        )
+    })
+    .await
 }
 
 /// Raw image bytes; the UI turns them into a blob URL.

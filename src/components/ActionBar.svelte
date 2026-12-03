@@ -3,6 +3,7 @@
   import { settings } from '../lib/settings.svelte';
   import { count, FILES } from '../lib/format';
   import type { Destination, Mode } from '../lib/types';
+  import { describeProfile } from '../lib/decoy';
 
   let { onClean, onChooseFolder, canProcess }: { onClean: () => void; onChooseFolder: () => void; canProcess: boolean } = $props();
 
@@ -33,6 +34,8 @@
           title="GPS, автор, пристрій, дати, коментарі та інші вбудовані поля">Усі приватні дані</button>
         <button role="radio" aria-checked={settings.mode === 'location'} disabled={busy} onclick={() => setMode('location')}
           title="GPS і відомі поля місця зйомки; решта залишається">Лише геолокацію</button>
+        <button role="radio" aria-checked={settings.mode === 'decoy'} disabled={busy} onclick={() => setMode('decoy')}
+          title="Прибрати приватні дані й записати правдоподібні вигадані: пристрій, дату, місце, параметри зйомки">Замінити вигаданими</button>
       </div>
     </div>
     <div class="option" role="radiogroup" aria-label="Куди зберегти копії">
@@ -49,6 +52,14 @@
       {/if}
     </div>
   </div>
+
+  {#if settings.mode === 'decoy'}
+    <div class="decoy">
+      <span class="label">Вигадана зйомка для наступної пачки</span>
+      <strong>{describeProfile(queue.profile)}</strong>
+      <button class="link" disabled={busy} onclick={() => queue.newProfile()}>Інший набір</button>
+    </div>
+  {/if}
 
   <div class="status" role="status" aria-live="polite">
     {#if queue.phase === 'cleaning'}
@@ -96,5 +107,9 @@
   .progress { width: 120px; height: 4px; border-radius: 2px; background: var(--line-strong); overflow: hidden; flex-shrink: 0; }
   .progress span { display: block; height: 100%; background: var(--accent); transition: width 0.2s; }
   .primary { min-width: 150px; }
-  @media (max-width: 1100px) { .bar { grid-template-columns: 1fr auto; } .status { grid-column: 1 / -1; grid-row: 2; justify-content: flex-start; text-align: left; } }
+  .decoy { grid-column: 1 / -1; grid-row: 2; display: flex; align-items: baseline; gap: 10px; font-size: 12px; min-width: 0; }
+  .decoy strong { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .link { border: 0; background: none; padding: 2px 6px; border-radius: var(--radius); color: var(--accent-text); font-size: 12px; }
+  .link:hover:enabled { background: var(--hover); }
+  @media (max-width: 1100px) { .bar { grid-template-columns: 1fr auto; } .status { grid-column: 1 / -1; grid-row: 3; justify-content: flex-start; text-align: left; } }
 </style>

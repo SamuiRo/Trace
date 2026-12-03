@@ -14,7 +14,7 @@ function load(): Stored {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}');
     return {
-      mode: raw.mode === 'location' ? 'location' : defaults.mode,
+      mode: ['location', 'decoy'].includes(raw.mode) ? raw.mode : defaults.mode,
       destination: raw.destination === 'folder' ? 'folder' : defaults.destination,
       outputDir: typeof raw.outputDir === 'string' ? raw.outputDir : '',
       theme: ['light', 'dark'].includes(raw.theme) ? raw.theme : 'system',

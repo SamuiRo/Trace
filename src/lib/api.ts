@@ -1,6 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import type { CleanResult, CollectedPaths, ImageInfo, Mode } from './types';
+import type { Decoy } from './decoy';
 import { EXTENSIONS } from './types';
 import { demoImage, demoClean } from './demo';
 
@@ -32,9 +33,9 @@ export function inspect(path: string): Promise<ImageInfo> {
   return invoke<ImageInfo>('inspect_image', { path });
 }
 
-export function clean(path: string, outputDir: string, mode: Mode): Promise<CleanResult> {
+export function clean(path: string, outputDir: string, mode: Mode, decoy: Decoy | null): Promise<CleanResult> {
   if (demo) return demoClean(path, outputDir, mode);
-  return invoke<CleanResult>('clean_image', { path, outputDir, mode });
+  return invoke<CleanResult>('clean_image', { path, outputDir, mode, decoy });
 }
 
 export async function preview(path: string): Promise<string | null> {

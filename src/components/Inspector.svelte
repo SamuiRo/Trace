@@ -77,6 +77,13 @@
             Прибрано {count(item.result.removed, FIELDS)}.
             {item.result.pixelsVerified ? 'Дані зображення звірено: пікселі не змінилися.' : 'Повторне читання не знайшло цільових полів.'}
           </p>
+          {#if item.decoy}
+            <p>
+              Записано {count(item.result.written, ['вигадане поле', 'вигадані поля', 'вигаданих полів'])}:
+              {item.decoy.make} {item.decoy.model}, {item.decoy.dateTime.replace(/^(\d{4}):(\d{2}):(\d{2})/, '$3.$2.$1')}
+              (UTC{item.decoy.offset}), {item.decoy.latitude.toFixed(5)}, {item.decoy.longitude.toFixed(5)}.
+            </p>
+          {/if}
           <p class="output" title={item.result.outputPath}>{item.result.outputPath}</p>
           <button class="button small" onclick={() => reveal(item.result!.outputPath)}><Icon name="reveal" size={14} /> Показати у теці</button>
         </div>
@@ -84,7 +91,13 @@
         <div class="summary">
           {#if image.sensitiveCount}
             <p><strong class="private">{count(image.sensitiveCount, PRIVATE_FIELDS)}</strong>: {kinds.join(', ')}.</p>
-            {#if settings.mode === 'location'}
+            {#if settings.mode === 'decoy'}
+              <p class="hint">
+                {image.format === 'GIF'
+                  ? 'GIF буде лише очищено: вигадані дані камери в GIF виглядали б неправдоподібно.'
+                  : 'Їх буде прибрано, а замість них записано вигадані пристрій, дату, місце й параметри зйомки.'}
+              </p>
+            {:else if settings.mode === 'location'}
               <p class="hint">
                 {image.locationCount
                   ? `Режим «Лише геолокація» прибере ${count(image.locationCount, FIELDS)}, решта залишиться.`

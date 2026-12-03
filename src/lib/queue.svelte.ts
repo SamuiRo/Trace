@@ -2,6 +2,7 @@ import * as api from './api';
 import { basename, count, dirname, errorText, FILES } from './format';
 import { settings } from './settings.svelte';
 import type { QueueItem } from './types';
+import { createProfile, expandProfile, type DecoyProfile } from './decoy';
 
 export type Tone = 'info' | 'success' | 'error';
 
@@ -13,6 +14,8 @@ class Queue {
   progress = $state({ done: 0, total: 0 });
   notice = $state<{ text: string; tone: Tone } | null>(null);
   previews = $state<Record<string, string | null>>({});
+  /** The invented trip the next decoy batch will describe. */
+  profile = $state<DecoyProfile>(createProfile());
 
   private pending: string[] = [];
 
@@ -96,6 +99,8 @@ class Queue {
     if (settings.destination === 'folder' && !settings.outputDir) return false;
     const batch = this.cleanable.map((item) => item.path);
     const mode = settings.mode;
+    // One profile per batch: consecutive shots of the same invented trip.
+    const decoys = mode === 'decoy' ? expandProfile(this.profile, batch.length) : [];
     const fixedDir = settings.destination === 'folder' ? settings.outputDir : null;
     this.phase = 'cleaning';
     this.stopRequested = false;
@@ -103,14 +108,16 @@ class Queue {
     this.notice = null;
     let failed = 0;
     try {
-      for (const path of batch) {
+      for (const [index, path] of batch.entries()) {
         if (this.stopRequested) break;
         const item = this.find(path);
         if (!item) continue;
         item.status = 'cleaning';
         item.error = undefined;
         try {
-          item.result = await api.clean(path, fixedDir ?? dirname(path), mode);
+          const decoy = decoys[index] ?? null;
+          item.result = await api.clean(path, fixedDir ?? dirname(path), mode, decoy);
+          item.decoy = decoy && item.result.written ? decoy : undefined;
           item.status = 'done';
           item.failedStep = undefined;
         } catch (error) {
@@ -145,6 +152,10 @@ class Queue {
       item.status = 'ready';
       item.error = undefined;
     }
+  }
+
+  newProfile() {
+    this.profile = createProfile();
   }
 
   stop() {

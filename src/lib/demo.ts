@@ -80,9 +80,10 @@ export async function demoClean(path: string, outputDir: string, mode: Mode): Pr
   const name = basename(path).replace(/(\.[^.]+)$/, '_clean$1');
   return {
     outputPath: `${outputDir || dirname(path)}\\${name}`,
-    remainingSensitive: mode === 'private' ? 0 : info.sensitiveCount - info.locationCount,
-    removed: mode === 'private' ? info.sensitiveCount : info.locationCount,
+    remainingSensitive: mode === 'location' ? info.sensitiveCount - info.locationCount : 0,
+    removed: mode === 'location' ? info.locationCount : info.sensitiveCount,
     pixelsVerified: true,
+    written: mode === 'decoy' ? 22 : 0,
     warnings: [],
   };
 }

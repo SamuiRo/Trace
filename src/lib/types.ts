@@ -1,3 +1,5 @@
+import type { Decoy } from './decoy';
+
 export interface MetadataEntry {
   key: string;
   group: string;
@@ -25,6 +27,7 @@ export interface CleanResult {
   remainingSensitive: number;
   removed: number;
   pixelsVerified: boolean;
+  written: number;
   warnings: string[];
 }
 
@@ -34,7 +37,7 @@ export interface CollectedPaths {
   truncated: boolean;
 }
 
-export type Mode = 'private' | 'location';
+export type Mode = 'private' | 'location' | 'decoy';
 export type Destination = 'beside' | 'folder';
 export type Theme = 'system' | 'light' | 'dark';
 
@@ -47,6 +50,8 @@ export interface QueueItem {
   failedStep?: 'read' | 'clean';
   error?: string;
   result?: CleanResult;
+  /** The replacement values written in decoy mode. */
+  decoy?: Decoy;
 }
 
 export const EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'tif', 'tiff', 'gif', 'heic', 'heif', 'avif'];
