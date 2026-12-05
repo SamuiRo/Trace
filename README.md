@@ -92,13 +92,25 @@ npm run desktop:build -- --config src-tauri/tauri.macos.conf.json
 
 `.github/workflows/desktop.yml` перевіряє Windows x64, Linux x64, macOS arm64 та
 macOS x64: Node-тести пакування, власний runtime, frontend, Rust-тести й Clippy.
-Дії GitHub зафіксовані точними SHA; workflow має лише дозвіл читання репозиторію.
-Публікація релізів і завантаження коду в GitHub цими локальними змінами не виконуються.
+Дії GitHub зафіксовані точними SHA; перевірки мають лише дозвіл читання репозиторію.
 
-Після появи workflow в GitHub звичайні push/PR запускають перевірки. Для тестових
-інсталяторів вручну запустіть **Desktop checks and test packages** з `package=true`.
-Готові перевірені пакети й звіти зберігаються як Actions artifacts на сім днів;
-публічний GitHub Release не створюється.
+Звичайні push/PR запускають перевірки. Для тестових інсталяторів вручну запустіть
+**Desktop checks and test packages** з `package=true`: перевірені пакети й звіти
+зберігаються як Actions artifacts на сім днів.
+
+### Реліз
+
+1. Підніміть версію в `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`,
+   `src-tauri/Cargo.lock` і `src-tauri/tauri.conf.json`, закомітьте й запуште.
+2. Створіть і запуште тег: `git tag v0.2.0` → `git push origin v0.2.0`.
+3. `.github/workflows/release.yml` звіряє тег із версіями, проганяє всі перевірки
+   на чотирьох платформах, збирає й перевіряє пакети та прикріплює їх разом із
+   `SHA256SUMS.txt` до **чернетки** релізу. Версії `0.x` позначаються як pre-release.
+4. Перегляньте чернетку на GitHub (Releases) і опублікуйте її вручну.
+
+Повторний запуск оновлює файли чернетки, але не чіпає вже опублікований реліз.
+Лише крок створення чернетки має право запису (`contents: write`). Пакети не
+підписані: у примітках до релізу є інструкція для SmartScreen і Gatekeeper.
 
 Локально:
 
