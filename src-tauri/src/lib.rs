@@ -1,3 +1,23 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Interface language for messages the backend returns. Ukrainian by default.
+static ENGLISH: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn english() -> bool {
+    ENGLISH.load(Ordering::Relaxed)
+}
+
+/// A user-facing message in Ukrainian and English, formatted like `format!`.
+macro_rules! tr {
+    ($uk:literal, $en:literal $(, $arg:expr)* $(,)?) => {
+        if $crate::english() {
+            format!($en $(, $arg)*)
+        } else {
+            format!($uk $(, $arg)*)
+        }
+    };
+}
+
 mod metadata;
 
 use metadata::{CleanResult, CollectedPaths, Decoy, Engine, ImageInfo};
@@ -7,7 +27,11 @@ use tauri::{ipc::Response, Manager, State};
 struct AppState(Mutex<Engine>);
 
 fn engine(state: &State<'_, AppState>) -> Result<Engine, String> {
-    Ok(state.0.lock().map_err(|_| "Двигун недоступний")?.clone())
+    Ok(state
+        .0
+        .lock()
+        .map_err(|_| tr!("Двигун недоступний", "The engine is unavailable"))?
+        .clone())
 }
 
 async fn blocking<T: Send + 'static>(
@@ -19,6 +43,11 @@ async fn blocking<T: Send + 'static>(
 }
 
 #[tauri::command]
+fn set_language(language: String) {
+    ENGLISH.store(language == "en", Ordering::Relaxed);
+}
+
+#[tauri::command]
 async fn inspect_image(path: String, state: State<'_, AppState>) -> Result<ImageInfo, String> {
     let engine = engine(&state)?;
     blocking(move || engine.inspect(&PathBuf::from(path))).await
@@ -27,7 +56,7 @@ async fn inspect_image(path: String, state: State<'_, AppState>) -> Result<Image
 #[tauri::command]
 async fn clean_image(
     path: String,
-    output_dir: String,
+    output_dir: Option<String>,
     mode: String,
     decoy: Option<Decoy>,
     state: State<'_, AppState>,
@@ -36,7 +65,7 @@ async fn clean_image(
     blocking(move || {
         engine.clean(
             &PathBuf::from(path),
-            &PathBuf::from(output_dir),
+            output_dir.map(PathBuf::from).as_deref(),
             &mode,
             decoy.as_ref(),
         )
@@ -82,6 +111,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            set_language,
             inspect_image,
             clean_image,
             preview_image,

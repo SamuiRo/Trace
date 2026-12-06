@@ -1,13 +1,15 @@
 <script lang="ts">
   import { queue } from '../lib/queue.svelte';
   import { settings } from '../lib/settings.svelte';
-  import { count, FILES } from '../lib/format';
+  import { i18n } from '../lib/i18n.svelte';
   import type { Destination, Mode } from '../lib/types';
   import { describeProfile } from '../lib/decoy';
 
   let { onClean, onChooseFolder, canProcess }: { onClean: () => void; onChooseFolder: () => void; canProcess: boolean } = $props();
 
+  const t = $derived(i18n.t);
   const busy = $derived(queue.phase !== 'idle');
+  const MODES: Mode[] = ['private', 'location', 'decoy'];
   const ready = $derived(queue.cleanable.length);
   const percent = $derived(queue.progress.total ? (queue.progress.done / queue.progress.total) * 100 : 0);
 
@@ -27,27 +29,28 @@
 
 <footer class="bar">
   <div class="options">
-    <div class="option" role="radiogroup" aria-label="Що прибрати">
-      <span class="label">Прибрати</span>
+    <div class="option" role="radiogroup" aria-label={t.modeGroup}>
+      <span class="label">{t.modeLabel}</span>
       <div class="segmented">
-        <button role="radio" aria-checked={settings.mode === 'private'} disabled={busy} onclick={() => setMode('private')}
-          title="GPS, автор, пристрій, дати, коментарі та інші вбудовані поля">Усі приватні дані</button>
-        <button role="radio" aria-checked={settings.mode === 'location'} disabled={busy} onclick={() => setMode('location')}
-          title="GPS і відомі поля місця зйомки; решта залишається">Лише геолокацію</button>
-        <button role="radio" aria-checked={settings.mode === 'decoy'} disabled={busy} onclick={() => setMode('decoy')}
-          title="Прибрати приватні дані й записати правдоподібні вигадані: пристрій, дату, місце, параметри зйомки">Замінити вигаданими</button>
+        {#each MODES as mode (mode)}
+          <button role="radio" aria-checked={settings.mode === mode} disabled={busy} onclick={() => setMode(mode)}
+            title={t.modeHint[mode]}>{t.mode[mode]}</button>
+        {/each}
       </div>
     </div>
-    <div class="option" role="radiogroup" aria-label="Куди зберегти копії">
-      <span class="label">Копії</span>
+    <div class="option" role="radiogroup" aria-label={t.destinationGroup}>
+      <span class="label">{t.destinationLabel}</span>
       <div class="segmented">
         <button role="radio" aria-checked={settings.destination === 'beside'} disabled={busy} onclick={() => setDestination('beside')}
-          title="Поруч з оригіналом, з суфіксом _clean">Поруч з оригіналом</button>
-        <button role="radio" aria-checked={settings.destination === 'folder'} disabled={busy} onclick={() => setDestination('folder')}>В окрему теку</button>
+          title={t.besideHint}>{t.beside}</button>
+        <button role="radio" aria-checked={settings.destination === 'folder'} disabled={busy} onclick={() => setDestination('folder')}
+          title={t.folderHint}>{t.folder}</button>
+        <button role="radio" aria-checked={settings.destination === 'replace'} disabled={busy} onclick={() => setDestination('replace')}
+          title={t.replaceHint}>{t.replace}</button>
       </div>
       {#if settings.destination === 'folder'}
-        <button class="folder" disabled={busy || !canProcess} onclick={onChooseFolder} title={settings.outputDir || 'Вибрати теку'}>
-          {settings.outputDir ? shortPath(settings.outputDir) : 'Вибрати теку…'}
+        <button class="folder" disabled={busy || !canProcess} onclick={onChooseFolder} title={settings.outputDir || t.chooseFolder}>
+          {settings.outputDir ? shortPath(settings.outputDir) : t.chooseFolder}
         </button>
       {/if}
     </div>
@@ -55,32 +58,32 @@
 
   {#if settings.mode === 'decoy'}
     <div class="decoy">
-      <span class="label">Вигадана зйомка для наступної пачки</span>
-      <strong>{describeProfile(queue.profile)}</strong>
-      <button class="link" disabled={busy} onclick={() => queue.newProfile()}>Інший набір</button>
+      <span class="label">{t.decoyNext}</span>
+      <strong>{describeProfile(queue.profile, t.locale)}</strong>
+      <button class="link" disabled={busy} onclick={() => queue.newProfile()}>{t.otherProfile}</button>
     </div>
   {/if}
 
   <div class="status" role="status" aria-live="polite">
     {#if queue.phase === 'cleaning'}
       <div class="progress" aria-hidden="true"><span style:width={`${percent}%`}></span></div>
-      <span>{queue.stopRequested ? 'Завершуємо поточний файл…' : `Очищення ${queue.progress.done + 1} з ${queue.progress.total}`}</span>
+      <span>{queue.stopRequested ? t.finishing : t.cleaningProgress(queue.progress.done + 1, queue.progress.total)}</span>
     {:else if queue.phase === 'reading'}
-      <span>{queue.stopRequested ? 'Зупиняємо…' : 'Читання метаданих…'}</span>
+      <span>{queue.stopRequested ? t.stopping : t.readingProgress}</span>
     {:else if queue.notice}
-      <span class={queue.notice.tone}>{queue.notice.text}</span>
+      <span class={queue.notice.tone}>{queue.notice.text()}</span>
     {:else if queue.items.length}
       <span class="muted">
-        {#if queue.totals.withLocation}{count(queue.totals.withLocation, FILES)} з геолокацією · {/if}{queue.totals.done} збережено
+        {#if queue.totals.withLocation}{t.withLocation(queue.totals.withLocation)} · {/if}{t.doneCount(queue.totals.done)}
       </span>
     {/if}
   </div>
 
   {#if busy}
-    <button class="button" onclick={() => queue.stop()} disabled={queue.stopRequested}>Зупинити</button>
+    <button class="button" onclick={() => queue.stop()} disabled={queue.stopRequested}>{t.stop}</button>
   {:else}
     <button class="button primary" onclick={onClean} disabled={!ready || !canProcess} title="Ctrl+Enter">
-      {ready ? `Очистити ${count(ready, FILES)}` : 'Очистити'}
+      {ready ? t.cleanFiles(ready) : t.clean}
     </button>
   {/if}
 </footer>

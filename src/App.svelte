@@ -10,10 +10,17 @@
   import { errorText } from './lib/format';
   import { queue } from './lib/queue.svelte';
   import { settings } from './lib/settings.svelte';
+  import { i18n } from './lib/i18n.svelte';
 
   const canProcess = api.desktop || api.demo;
   let dragging = $state(false);
   const canAdd = $derived(canProcess && queue.phase !== 'cleaning');
+  const t = $derived(i18n.t);
+
+  $effect(() => {
+    document.documentElement.lang = settings.lang;
+    api.setLanguage(settings.lang).catch(() => { /* messages stay in the previous language */ });
+  });
 
   $effect(() => {
     const root = document.documentElement;
@@ -31,7 +38,7 @@
     if (!canAdd) return;
     if (api.demo) return queue.add(DEMO_PATHS);
     try {
-      const folder = await api.pickFolder('Теку із зображеннями');
+      const folder = await api.pickFolder(t.pickSourceFolder);
       if (folder) await queue.add([folder]);
     } catch (error) { queue.say(errorText(error), 'error'); }
   }
@@ -39,7 +46,7 @@
   async function chooseOutput(): Promise<boolean> {
     if (api.demo) { settings.outputDir = 'D:\\Фото\\Очищені'; settings.save(); return true; }
     try {
-      const folder = await api.pickFolder('Куди зберегти очищені копії?');
+      const folder = await api.pickFolder(t.pickOutputFolder);
       if (!folder) return false;
       settings.outputDir = folder;
       settings.save();
@@ -51,6 +58,13 @@
   }
 
   async function clean() {
+    if (queue.phase !== 'idle' || !queue.cleanable.length) return;
+    if (settings.destination === 'replace') {
+      const confirmed = await api
+        .confirmDanger(t.confirmTitle, t.confirmReplace(queue.cleanable.length), t.confirmOk, t.confirmCancel)
+        .catch((error) => { queue.say(errorText(error), 'error'); return false; });
+      if (!confirmed) return;
+    }
     if (!(await queue.cleanAll()) && (await chooseOutput())) await queue.cleanAll();
   }
 
@@ -92,11 +106,10 @@
 
   {#if !canProcess}
     <p class="browser-note">
-      Це перегляд інтерфейсу в браузері: файли тут не обробляються. Запустіть <code>npm run desktop:dev</code>
-      або відкрийте <a href="?demo">демо з прикладами</a>.
+      {t.browserNote[0]} <code>npm run desktop:dev</code> {t.browserNote[1]} <a href="?demo">{t.browserNote[2]}</a>.
     </p>
   {:else if api.demo}
-    <p class="browser-note">Демо-режим: приклади даних, жодних файлів не читається й не записується.</p>
+    <p class="browser-note">{t.demoNote}</p>
   {/if}
 
   <main class="workspace">
@@ -107,7 +120,7 @@
   <ActionBar onClean={clean} onChooseFolder={chooseOutput} {canProcess} />
 
   {#if dragging}
-    <div class="drop" aria-hidden="true"><p>Відпустіть, щоб додати зображення<span>Теки буде переглянуто разом із вкладеними</span></p></div>
+    <div class="drop" aria-hidden="true"><p>{t.dropTitle}<span>{t.dropSub}</span></p></div>
   {/if}
 </div>
 

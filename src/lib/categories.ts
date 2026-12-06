@@ -1,3 +1,4 @@
+import { i18n } from './i18n.svelte';
 import type { MetadataEntry } from './types';
 
 export type CategoryId =
@@ -15,17 +16,6 @@ export interface Category {
   title: string;
   entries: MetadataEntry[];
 }
-
-const TITLES: Record<CategoryId, string> = {
-  location: 'Геолокація',
-  author: 'Автор і права',
-  dates: 'Дати й час',
-  device: 'Пристрій і програми',
-  description: 'Опис і коментарі',
-  capture: 'Параметри зйомки',
-  other: 'Інші вбудовані поля',
-  technical: 'Технічні дані',
-};
 
 const ORDER: CategoryId[] = ['location', 'author', 'dates', 'device', 'description', 'capture', 'other', 'technical'];
 
@@ -52,10 +42,10 @@ export function categorize(entries: MetadataEntry[]): Category[] {
     const id = categoryOf(entry);
     buckets.set(id, [...(buckets.get(id) ?? []), entry]);
   }
-  return ORDER.filter((id) => buckets.has(id)).map((id) => ({ id, title: TITLES[id], entries: buckets.get(id)! }));
+  return ORDER.filter((id) => buckets.has(id)).map((id) => ({ id, title: i18n.t.category[id], entries: buckets.get(id)! }));
 }
 
-/** Short Ukrainian summary of what kinds of private data an image carries. */
+/** Short summary of what kinds of private data an image carries. */
 export function findings(entries: MetadataEntry[]): string[] {
   return categorize(entries.filter((e) => e.sensitive)).map((c) => c.title.toLowerCase());
 }

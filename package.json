@@ -1,7 +1,7 @@
 {
   "name": "trace",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "license": "MIT",
   "scripts": {
@@ -13,6 +13,7 @@
     "prepare:runtime": "node scripts/build-perl.mjs",
     "verify:engine": "node scripts/verify-engine.mjs",
     "verify:package": "node scripts/verify-package.mjs",
+    "package:portable": "node scripts/package-portable.mjs",
     "test:packaging": "node --test scripts/packaging.test.mjs",
     "tauri": "node scripts/tauri.mjs",
     "desktop:dev": "npm run prepare:runtime && npm run prepare:engine && npm run tauri -- dev",

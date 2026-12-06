@@ -1,16 +1,18 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
   import { queue } from '../lib/queue.svelte';
-  import { count, fileSize, PRIVATE_FIELDS } from '../lib/format';
+  import { fileSize } from '../lib/format';
+  import { i18n } from '../lib/i18n.svelte';
   import { FORMAT_LABEL, type QueueItem } from '../lib/types';
 
   let { onAddFiles, onAddFolder, canAdd }: { onAddFiles: () => void; onAddFolder: () => void; canAdd: boolean } = $props();
 
   let list = $state<HTMLElement>();
+  const t = $derived(i18n.t);
 
   function details(item: QueueItem) {
     const image = item.image;
-    if (!image) return item.status === 'error' ? 'Не вдалося прочитати' : 'Читання метаданих…';
+    if (!image) return item.status === 'error' ? t.readFailed : t.readingMetadata;
     const parts = [image.format, fileSize(image.size)];
     if (image.width && image.height) parts.push(`${image.width}×${image.height}`);
     return parts.join(' · ');
@@ -28,26 +30,26 @@
   }
 </script>
 
-<section class="pane" aria-label="Зображення">
+<section class="pane" aria-label={t.images}>
   <div class="pane-head">
-    <h2>Зображення</h2>
+    <h2>{t.images}</h2>
     {#if queue.items.length}<span class="count">{queue.items.length}</span>{/if}
-    <button class="link" onclick={() => queue.clear()} disabled={queue.phase !== 'idle' || !queue.items.length}>Очистити список</button>
+    <button class="link" onclick={() => queue.clear()} disabled={queue.phase !== 'idle' || !queue.items.length}>{t.clearList}</button>
   </div>
 
   {#if !queue.items.length}
     <div class="empty">
-      <p class="empty-title">Перетягніть сюди фото або цілі теки</p>
-      <p class="empty-sub">Trace покаже, які дані сховані у файлах, і збереже очищені копії. Оригінали не змінюються.</p>
+      <p class="empty-title">{t.emptyTitle}</p>
+      <p class="empty-sub">{t.emptySub}</p>
       <div class="empty-actions">
-        <button class="button" onclick={onAddFiles} disabled={!canAdd}><Icon name="add" /> Додати файли</button>
-        <button class="button" onclick={onAddFolder} disabled={!canAdd}><Icon name="folder" /> Додати теку</button>
+        <button class="button" onclick={onAddFiles} disabled={!canAdd}><Icon name="add" /> {t.addFiles}</button>
+        <button class="button" onclick={onAddFolder} disabled={!canAdd}><Icon name="folder" /> {t.addFolder}</button>
       </div>
-      <p class="formats">{FORMAT_LABEL} · до 200 МБ на файл</p>
+      <p class="formats">{FORMAT_LABEL} · {t.perFileLimit}</p>
     </div>
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div class="list" role="listbox" aria-label="Список зображень" tabindex="0" bind:this={list} onkeydown={onKey}
+    <div class="list" role="listbox" aria-label={t.imageList} tabindex="0" bind:this={list} onkeydown={onKey}
       aria-activedescendant={queue.selectedPath ? `row-${queue.items.findIndex((i) => i.path === queue.selectedPath)}` : undefined}>
       {#each queue.items as item, index (item.path)}
         {@const image = item.image}
@@ -65,23 +67,23 @@
             <span class="meta">{details(item)}</span>
           </span>
           <span class="summary">
-            {#if item.status === 'reading'}<span class="muted">Читання…</span>
-            {:else if item.status === 'cleaning'}<span class="muted">Очищення…</span>
-            {:else if item.status === 'done'}<span class="ok">Збережено</span>
-            {:else if item.status === 'error'}<span class="bad">Помилка</span>
+            {#if item.status === 'reading'}<span class="muted">{t.reading}</span>
+            {:else if item.status === 'cleaning'}<span class="muted">{t.cleaning}</span>
+            {:else if item.status === 'done'}<span class="ok">{item.replaced ? t.replaced : t.saved}</span>
+            {:else if item.status === 'error'}<span class="bad">{t.failed}</span>
             {:else if image && image.sensitiveCount}
               <span class="private">
-                {#if image.locationCount}<span title="Є геолокація"><Icon name="pin" size={14} /></span>{/if}
-                {count(image.sensitiveCount, PRIVATE_FIELDS)}
+                {#if image.locationCount}<span title={t.hasLocation}><Icon name="pin" size={14} /></span>{/if}
+                {t.privateFields(image.sensitiveCount)}
               </span>
-            {:else}<span class="muted">Без приватних даних</span>{/if}
+            {:else}<span class="muted">{t.noPrivate}</span>{/if}
           </span>
           <span class="row-actions">
             {#if item.status === 'error'}
-              <button class="icon-button" tabindex="-1" title="Спробувати ще раз" aria-label={`Спробувати ще раз: ${item.name}`}
+              <button class="icon-button" tabindex="-1" title={t.retry} aria-label={t.retryItem(item.name)}
                 disabled={queue.phase !== 'idle'} onclick={(e) => { e.stopPropagation(); void queue.retry(item.path); }}><Icon name="retry" size={14} /></button>
             {/if}
-            <button class="icon-button" tabindex="-1" title="Прибрати зі списку (Delete)" aria-label={`Прибрати ${item.name}`}
+            <button class="icon-button" tabindex="-1" title={t.removeHint} aria-label={t.removeItem(item.name)}
               disabled={queue.phase === 'cleaning'} onclick={(e) => { e.stopPropagation(); queue.remove(item.path); }}><Icon name="close" size={14} /></button>
           </span>
         </div>

@@ -93,6 +93,16 @@ jobs:
           if (@($traceInstaller).Count -ne 1) { throw 'Expected one installer' }
           npm run verify:package -- $traceInstaller.FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build and verify Windows portable zip
+        if: inputs.package && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          npm run package:portable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tracePortable = Get-ChildItem src-tauri/target/release/bundle/portable/*-portable.zip
+          if (@($tracePortable).Count -ne 1) { throw 'Expected one portable zip' }
+          npm run verify:package -- $tracePortable.FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify Linux package payloads
         if: inputs.package && runner.os == 'Linux'
         shell: bash
@@ -118,6 +128,7 @@ jobs:
           include-hidden-files: true
           path: |
             src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/release/bundle/portable/*-portable.zip
             src-tauri/target/release/bundle/deb/*.deb
             src-tauri/target/release/bundle/appimage/*.AppImage
             src-tauri/target/release/bundle/dmg/*.dmg

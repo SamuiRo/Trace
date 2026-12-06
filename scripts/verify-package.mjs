@@ -9,7 +9,7 @@ import { runEngine, validateEngineLayout } from './engine-layout.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const cache = join(root, '.trace-cache');
-const artifact = resolve(process.argv[2] ?? (() => { throw new Error('Usage: npm run verify:package -- <installer.exe | package.deb | app.AppImage | Trace.app | disk.dmg>'); })());
+const artifact = resolve(process.argv[2] ?? (() => { throw new Error('Usage: npm run verify:package -- <installer.exe | portable.zip | package.deb | app.AppImage | Trace.app | disk.dmg>'); })());
 const workspace = join(cache, `package-${randomUUID()}`);
 const extracted = join(workspace, 'extracted');
 const relocated = join(workspace, 'Перевірка Trace з пробілами', 'engine');
@@ -36,11 +36,11 @@ await mkdir(extracted, { recursive: true });
 let mounted = false;
 try {
   const extension = extname(artifact).toLowerCase();
-  if (extension === '.exe' && process.platform === 'win32') {
+  if ((extension === '.exe' || extension === '.zip') && process.platform === 'win32') {
     const candidates = [process.env.TRACE_7ZIP, join(process.env.ProgramFiles ?? 'C:\\Program Files', '7-Zip', '7z.exe'), 'C:\\Program Files\\7-Zip\\7z.exe'];
     const sevenZip = candidates.find((candidate) => candidate && existsSync(candidate));
     if (!sevenZip) throw new Error('7-Zip is required for package verification (development/CI only); set TRACE_7ZIP.');
-    // Extracting NSIS does not install it, run WebView setup, or change the registry.
+    // Extracting NSIS (or the portable zip) does not install it, run WebView setup, or change the registry.
     execute(sevenZip, ['x', artifact, `-o${extracted}`, '-y']);
   } else if (extension === '.deb' && process.platform === 'linux') {
     execute('dpkg-deb', ['--extract', artifact, extracted]);

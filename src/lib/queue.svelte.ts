@@ -1,5 +1,6 @@
 import * as api from './api';
-import { basename, count, dirname, errorText, FILES } from './format';
+import { basename, dirname, errorText } from './format';
+import { i18n } from './i18n.svelte';
 import { settings } from './settings.svelte';
 import type { QueueItem } from './types';
 import { createProfile, expandProfile, type DecoyProfile } from './decoy';
@@ -12,7 +13,8 @@ class Queue {
   phase = $state<'idle' | 'reading' | 'cleaning'>('idle');
   stopRequested = $state(false);
   progress = $state({ done: 0, total: 0 });
-  notice = $state<{ text: string; tone: Tone } | null>(null);
+  /** A function, so the message follows a language switch. */
+  notice = $state<{ text: () => string; tone: Tone } | null>(null);
   previews = $state<Record<string, string | null>>({});
   /** The invented trip the next decoy batch will describe. */
   profile = $state<DecoyProfile>(createProfile());
@@ -33,8 +35,8 @@ class Queue {
     return this.items.find((item) => item.path === path);
   }
 
-  say(text: string, tone: Tone = 'info') {
-    this.notice = { text, tone };
+  say(text: string | (() => string), tone: Tone = 'info') {
+    this.notice = { text: typeof text === 'string' ? () => text : text, tone };
   }
 
   async add(paths: string[]) {
@@ -48,12 +50,17 @@ class Queue {
     }
     const known = new Set(this.items.map((item) => item.path));
     const fresh = collected.files.filter((path) => !known.has(path) && !this.pending.includes(path));
-    const notes: string[] = [];
-    if (collected.skipped) notes.push(`пропущено ${count(collected.skipped, FILES)} непідтримуваних`);
-    if (collected.truncated) notes.push('показано не все: забагато файлів або вкладених тек');
-    if (!fresh.length && !notes.length && collected.files.length) notes.push('ці файли вже у списку');
-    if (!fresh.length && !collected.files.length) notes.unshift('підтримуваних зображень не знайдено');
-    this.notice = notes.length ? { text: capitalize(notes.join('; ')) + '.', tone: 'info' } : null;
+    const listed = collected.files.length;
+    const notes = () => {
+      const t = i18n.t;
+      const parts: string[] = [];
+      if (collected.skipped) parts.push(t.skipped(collected.skipped));
+      if (collected.truncated) parts.push(t.truncated);
+      if (!fresh.length && !parts.length && listed) parts.push(t.alreadyListed);
+      if (!fresh.length && !listed) parts.unshift(t.noneFound);
+      return parts;
+    };
+    this.notice = notes().length ? { text: () => capitalize(notes().join('; ')) + '.', tone: 'info' } : null;
     if (!fresh.length) return;
     this.items.push(...fresh.map((path): QueueItem => ({ path, name: basename(path), status: 'reading' })));
     this.selectedPath ||= fresh[0];
@@ -101,7 +108,8 @@ class Queue {
     const mode = settings.mode;
     // One profile per batch: consecutive shots of the same invented trip.
     const decoys = mode === 'decoy' ? expandProfile(this.profile, batch.length) : [];
-    const fixedDir = settings.destination === 'folder' ? settings.outputDir : null;
+    const destination = settings.destination;
+    const replace = destination === 'replace';
     this.phase = 'cleaning';
     this.stopRequested = false;
     this.progress = { done: 0, total: batch.length };
@@ -116,10 +124,13 @@ class Queue {
         item.error = undefined;
         try {
           const decoy = decoys[index] ?? null;
-          item.result = await api.clean(path, fixedDir ?? dirname(path), mode, decoy);
+          const outputDir = replace ? null : destination === 'folder' ? settings.outputDir : dirname(path);
+          item.result = await api.clean(path, outputDir, mode, decoy);
           item.decoy = decoy && item.result.written ? decoy : undefined;
+          item.replaced = replace;
           item.status = 'done';
           item.failedStep = undefined;
+          if (replace) await this.refresh(item);
         } catch (error) {
           item.status = 'error';
           item.failedStep = 'clean';
@@ -130,14 +141,24 @@ class Queue {
       }
       const { done, total } = this.progress;
       const saved = done - failed;
-      if (this.stopRequested) this.say(`Зупинено. Оброблено ${done} із ${total}.`, 'info');
-      else if (failed) this.say(`Збережено ${saved} із ${total}. ${count(failed, FILES)} потребують уваги — відкрийте їх у списку.`, 'error');
-      else this.say(`Готово: ${count(saved, ['перевірена копія', 'перевірені копії', 'перевірених копій'])}. Оригінали не змінено.`, 'success');
+      if (this.stopRequested) this.say(() => i18n.t.stopped(done, total), 'info');
+      else if (failed) this.say(() => i18n.t.partly(saved, total, failed), 'error');
+      else this.say(() => (replace ? i18n.t.allReplaced(saved) : i18n.t.allSaved(saved)), 'success');
     } finally {
       this.phase = 'idle';
       this.stopRequested = false;
     }
     return true;
+  }
+
+  /** After replacing, the inspector shows what the file holds now. */
+  private async refresh(item: QueueItem) {
+    try {
+      item.image = await api.inspect(item.path);
+    } catch {
+      // The replacement was verified already; keep the previous details.
+    }
+    this.dropPreview(item.path);
   }
 
   async retry(path: string) {

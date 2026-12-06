@@ -191,19 +191,22 @@ impl Decoy {
             if ok {
                 Ok(())
             } else {
-                Err(format!("Некоректне вигадане значення: {field}"))
+                Err(tr!(
+                    "Некоректне вигадане значення: {field}",
+                    "Invalid invented value: {field}"
+                ))
             }
         };
-        text(&self.make, "виробник")?;
-        text(&self.model, "модель")?;
+        text(&self.make, &tr!("виробник", "make"))?;
+        text(&self.model, &tr!("модель", "model"))?;
         if let Some(software) = &self.software {
-            text(software, "програма")?;
+            text(software, &tr!("програма", "software"))?;
         }
         if let Some(lens) = &self.lens_model {
-            text(lens, "об’єктив")?;
+            text(lens, &tr!("об’єктив", "lens"))?;
         }
         if !is_exif_date_time(&self.date_time) || !is_exif_date_time(&self.utc_date_time) {
-            return Err("Некоректна вигадана дата".into());
+            return Err(tr!("Некоректна вигадана дата", "Invalid invented date"));
         }
         let offset = self.offset.as_bytes();
         let offset_ok = offset.len() == 6
@@ -227,7 +230,10 @@ impl Decoy {
                 .focal_length_35mm
                 .is_none_or(|f| (8..=3000).contains(&f));
         if !offset_ok || !numbers_ok {
-            return Err("Некоректні вигадані параметри".into());
+            return Err(tr!(
+                "Некоректні вигадані параметри",
+                "Invalid invented exposure values"
+            ));
         }
         Ok(())
     }
@@ -339,11 +345,15 @@ impl Engine {
         }
         let mut argument_file = String::new();
         for argument in args {
-            let text = argument
-                .to_str()
-                .ok_or("Шлях містить непідтримуване кодування")?;
+            let text = argument.to_str().ok_or(tr!(
+                "Шлях містить непідтримуване кодування",
+                "The path uses an unsupported encoding"
+            ))?;
             if text.contains(['\r', '\n']) {
-                return Err("Переноси рядка в назві файлу не підтримуються".into());
+                return Err(tr!(
+                    "Переноси рядка в назві файлу не підтримуються",
+                    "Line breaks in file names are not supported"
+                ));
             }
             argument_file.push_str(text);
             argument_file.push('\n');
@@ -363,12 +373,18 @@ impl Engine {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut child = command.spawn().map_err(|e| {
-            format!("Не вдалося запустити вбудований компонент очищення: {e}. Спробуйте перевстановити Trace.")
+            tr!("Не вдалося запустити вбудований компонент очищення: {e}. Спробуйте перевстановити Trace.", "Could not start the bundled cleaning component: {e}. Try reinstalling Trace.")
         })?;
-        let mut stdin = child.stdin.take().ok_or("Немає stdin")?;
+        let mut stdin = child.stdin.take().ok_or(tr!("Немає stdin", "No stdin"))?;
         let input_writer = thread::spawn(move || stdin.write_all(argument_file.as_bytes()));
-        let stdout = child.stdout.take().ok_or("Немає stdout")?;
-        let stderr = child.stderr.take().ok_or("Немає stderr")?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or(tr!("Немає stdout", "No stdout"))?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or(tr!("Немає stderr", "No stderr"))?;
         let out_reader = thread::spawn(move || read_bounded(stdout));
         let err_reader = thread::spawn(move || read_bounded(stderr));
         let status = child
@@ -381,18 +397,26 @@ impl Engine {
         }
         let out = out_reader
             .join()
-            .map_err(|_| "Помилка читання ExifTool")??;
+            .map_err(|_| tr!("Помилка читання ExifTool", "Could not read ExifTool output"))??;
         let err = err_reader
             .join()
-            .map_err(|_| "Помилка читання ExifTool")??;
+            .map_err(|_| tr!("Помилка читання ExifTool", "Could not read ExifTool output"))??;
         input_writer
             .join()
-            .map_err(|_| "Помилка передачі аргументів")?
+            .map_err(|_| {
+                tr!(
+                    "Помилка передачі аргументів",
+                    "Could not pass arguments to ExifTool"
+                )
+            })?
             .map_err(|e| e.to_string())?;
         if timed_out {
-            return Err("Час обробки перевищив 60 секунд. Оригінал не змінено.".into());
+            return Err(tr!(
+                "Час обробки перевищив 60 секунд. Оригінал не змінено.",
+                "Processing took longer than 60 seconds. The original was not changed."
+            ));
         }
-        let status = status?.ok_or("ExifTool не завершився")?;
+        let status = status?.ok_or(tr!("ExifTool не завершився", "ExifTool did not finish"))?;
         if !status.success() {
             return Err(format!(
                 "ExifTool: {}",
@@ -421,9 +445,16 @@ impl Engine {
         }
         args.push(path.as_os_str().to_owned());
         let bytes = self.execute(&args)?;
-        let mut parsed: Vec<Map<String, Value>> = serde_json::from_slice(&bytes)
-            .map_err(|e| format!("Некоректна відповідь ExifTool: {e}"))?;
-        let metadata = parsed.pop().ok_or("ExifTool не повернув метаданих")?;
+        let mut parsed: Vec<Map<String, Value>> = serde_json::from_slice(&bytes).map_err(|e| {
+            tr!(
+                "Некоректна відповідь ExifTool: {e}",
+                "Unexpected ExifTool response: {e}"
+            )
+        })?;
+        let metadata = parsed.pop().ok_or(tr!(
+            "ExifTool не повернув метаданих",
+            "ExifTool returned no metadata"
+        ))?;
         if let Some(error) = metadata.get("ExifTool:Error") {
             return Err(format!("ExifTool: {error}"));
         }
@@ -431,7 +462,10 @@ impl Engine {
     }
 
     pub fn inspect(&self, input: &Path) -> Result<ImageInfo, String> {
-        let _guard = self.worker.lock().map_err(|_| "Двигун недоступний")?;
+        let _guard = self
+            .worker
+            .lock()
+            .map_err(|_| tr!("Двигун недоступний", "The engine is unavailable"))?;
         let (path, format) = validate_image(input)?;
         let metadata = self.read_metadata(&path, false)?;
         confirm_format(format, &path, &metadata)?;
@@ -444,9 +478,17 @@ impl Engine {
         let (path, format) = validate_image(input)?;
         let size = fs::metadata(&path).map_err(|e| e.to_string())?.len();
         if format.web_previewable() && size <= MAX_PREVIEW_BYTES {
-            return fs::read(&path).map_err(|e| format!("Не вдалося прочитати файл: {e}"));
+            return fs::read(&path).map_err(|e| {
+                tr!(
+                    "Не вдалося прочитати файл: {e}",
+                    "Could not read the file: {e}"
+                )
+            });
         }
-        let _guard = self.worker.lock().map_err(|_| "Двигун недоступний")?;
+        let _guard = self
+            .worker
+            .lock()
+            .map_err(|_| tr!("Двигун недоступний", "The engine is unavailable"))?;
         for tag in ["-PreviewImage", "-JpgFromRaw", "-ThumbnailImage"] {
             let args = ["-b", tag]
                 .map(OsString::from)
@@ -459,36 +501,78 @@ impl Engine {
                 }
             }
         }
-        Err("Попередній перегляд недоступний для цього файлу".into())
+        Err(tr!(
+            "Попередній перегляд недоступний для цього файлу",
+            "No preview is available for this file"
+        ))
     }
 
     /// Modes: `private` removes private fields, `location` only location fields,
     /// `decoy` removes private fields and writes the given plausible replacements.
+    /// With an output folder a `_clean` copy is published there; without one the
+    /// verified result atomically replaces the original.
     pub fn clean(
         &self,
         input: &Path,
-        output: &Path,
+        output: Option<&Path>,
         mode: &str,
         decoy: Option<&Decoy>,
     ) -> Result<CleanResult, String> {
         match (mode, decoy) {
             ("private" | "location", None) => {}
             ("decoy", Some(decoy)) => decoy.validate()?,
-            ("decoy", None) => return Err("Немає вигаданих даних для запису".into()),
-            _ => return Err("Невідомий режим очищення".into()),
+            ("decoy", None) => {
+                return Err(tr!(
+                    "Немає вигаданих даних для запису",
+                    "No invented values to write"
+                ))
+            }
+            _ => return Err(tr!("Невідомий режим очищення", "Unknown cleaning mode")),
         }
-        let _guard = self.worker.lock().map_err(|_| "Двигун недоступний")?;
+        let _guard = self
+            .worker
+            .lock()
+            .map_err(|_| tr!("Двигун недоступний", "The engine is unavailable"))?;
         let (source, format) = validate_image(input)?;
-        let output = output
-            .canonicalize()
-            .map_err(|_| "Папка результату не існує")?;
+        // Replacing: the snapshot detects a change by another program while we work.
+        let original = match output {
+            Some(_) => None,
+            None => {
+                let snapshot = fs::metadata(&source).map_err(|e| e.to_string())?;
+                if snapshot.permissions().readonly() {
+                    return Err(tr!(
+                        "Файл лише для читання, тому його не можна замінити. Збережіть копію.",
+                        "The file is read-only, so it cannot be replaced. Save a copy instead."
+                    ));
+                }
+                Some(snapshot)
+            }
+        };
+        let output = match output {
+            Some(folder) => folder.canonicalize().map_err(|_| {
+                tr!(
+                    "Папка результату не існує",
+                    "The output folder does not exist"
+                )
+            })?,
+            None => source
+                .parent()
+                .ok_or(tr!(
+                    "Немає батьківської теки",
+                    "The file has no parent folder"
+                ))?
+                .to_path_buf(),
+        };
         if !output.is_dir() {
-            return Err("Оберіть папку для результатів".into());
+            return Err(tr!(
+                "Оберіть папку для результатів",
+                "Choose a folder for the results"
+            ));
         }
         let extension = source
             .extension()
             .and_then(|s| s.to_str())
-            .ok_or("Немає розширення")?;
+            .ok_or(tr!("Немає розширення", "The file has no extension"))?;
         // Close the handle before ExifTool rewrites it (required on Windows).
         let mut temporary = tempfile::Builder::new()
             .prefix(".trace-")
@@ -505,7 +589,7 @@ impl Engine {
         confirm_format(format, &source, &before)?;
         if before.contains_key("ExifTool:Warning") {
             return Err(
-                "Файл має попередження ExifTool. Очищення зупинено; оригінал не змінено.".into(),
+                tr!("Файл має попередження ExifTool. Очищення зупинено; оригінал не змінено.", "ExifTool reported a warning for this file. Cleaning stopped; the original was not changed."),
             );
         }
         let before_orientation = if format.keeps_orientation() {
@@ -578,18 +662,27 @@ impl Engine {
         let after = self.read_metadata(&temporary, true)?;
         confirm_format(format, &source, &after)?;
         if format.keeps_orientation() && before_orientation != orientation(&after)? {
-            return Err("Орієнтація зображення змінилася. Копію не збережено.".into());
+            return Err(tr!(
+                "Орієнтація зображення змінилася. Копію не збережено.",
+                "The image orientation changed. Nothing was saved."
+            ));
         }
         for (key, value) in &before {
             if key.starts_with("ICC") && after.get(key) != Some(value) {
-                return Err("Колірний профіль змінився. Копію не збережено.".into());
+                return Err(tr!(
+                    "Колірний профіль змінився. Копію не збережено.",
+                    "The colour profile changed. Nothing was saved."
+                ));
             }
         }
         let before_hash = image_hash(&before);
         let pixels_verified = match (before_hash, image_hash(&after)) {
             (Some(old), Some(new)) if old == new => true,
             (Some(_), _) => {
-                return Err("Дані зображення змінилися. Копію не збережено.".into());
+                return Err(tr!(
+                    "Дані зображення змінилися. Копію не збережено.",
+                    "The image data changed. Nothing was saved."
+                ));
             }
             (None, _) => false,
         };
@@ -614,7 +707,19 @@ impl Engine {
             _ => info.sensitive_count - written,
         };
         if remaining > 0 || !info.warnings.is_empty() {
-            return Err(format!("Перевірка не пройдена: залишилися цільові поля або попередження ({remaining}). Результат не збережено; оригінал не змінено."));
+            return Err(tr!("Перевірка не пройдена: залишилися цільові поля або попередження ({remaining}). Результат не збережено; оригінал не змінено.", "Verification failed: target fields or warnings remain ({remaining}). Nothing was saved; the original was not changed."));
+        }
+        let result = |path: &Path| CleanResult {
+            output_path: plain_path(path),
+            remaining_sensitive: info.sensitive_count - written,
+            removed,
+            pixels_verified,
+            written,
+            warnings: info.warnings.clone(),
+        };
+        if let Some(snapshot) = original {
+            replace_original(temporary, &source, &snapshot)?;
+            return Ok(result(&source));
         }
         let stem = source
             .file_stem()
@@ -630,24 +735,56 @@ impl Engine {
             };
             let destination = output.join(format!("{stem}_clean{suffix}.{extension}"));
             match temporary.persist_noclobber(&destination) {
-                Ok(()) => {
-                    return Ok(CleanResult {
-                        output_path: plain_path(&destination),
-                        remaining_sensitive: info.sensitive_count - written,
-                        removed,
-                        pixels_verified,
-                        written,
-                        warnings: info.warnings,
-                    })
-                }
+                Ok(()) => return Ok(result(&destination)),
                 Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
                     temporary = error.path;
                 }
-                Err(error) => return Err(format!("Не вдалося зберегти копію: {}", error.error)),
+                Err(error) => {
+                    return Err(tr!(
+                        "Не вдалося зберегти копію: {}",
+                        "Could not save the copy: {}",
+                        error.error
+                    ))
+                }
             }
         }
-        Err("Забагато копій з однаковим іменем".into())
+        Err(tr!(
+            "Забагато копій з однаковим іменем",
+            "Too many copies with the same name"
+        ))
     }
+}
+
+/// Swaps the verified file in for the original in one rename, keeping the
+/// original's permissions and modification time. Refuses if the original
+/// changed after it was read.
+fn replace_original(
+    temporary: tempfile::TempPath,
+    source: &Path,
+    snapshot: &fs::Metadata,
+) -> Result<(), String> {
+    let current = fs::metadata(source).map_err(|e| e.to_string())?;
+    if current.len() != snapshot.len() || current.modified().ok() != snapshot.modified().ok() {
+        return Err(tr!(
+            "Оригінал змінився під час обробки, тому його не замінено.",
+            "The original changed while it was being processed, so it was not replaced."
+        ));
+    }
+    if let Ok(modified) = snapshot.modified() {
+        File::options()
+            .write(true)
+            .open(&temporary)
+            .and_then(|file| file.set_modified(modified))
+            .map_err(|e| e.to_string())?;
+    }
+    fs::set_permissions(&temporary, snapshot.permissions()).map_err(|e| e.to_string())?;
+    temporary.persist(source).map_err(|e| {
+        tr!(
+            "Не вдалося замінити оригінал: {}",
+            "Could not replace the original: {}",
+            e.error
+        )
+    })
 }
 
 fn read_bounded(mut stream: impl Read) -> Result<Vec<u8>, String> {
@@ -659,7 +796,10 @@ fn read_bounded(mut stream: impl Read) -> Result<Vec<u8>, String> {
     // Drain the pipe so a verbose child cannot block before the timeout.
     io::copy(&mut stream, &mut io::sink()).map_err(|e| e.to_string())?;
     if buffer.len() as u64 > MAX_OUTPUT_BYTES {
-        return Err("Метадані перевищують ліміт 4 МБ".into());
+        return Err(tr!(
+            "Метадані перевищують ліміт 4 МБ",
+            "The metadata exceeds the 4 MB limit"
+        ));
     }
     Ok(buffer)
 }
@@ -668,12 +808,15 @@ fn orientation(metadata: &Map<String, Value>) -> Result<Option<u64>, String> {
     let mut result = None;
     for (key, value) in metadata {
         if key.ends_with(":Orientation") {
-            let value = value
-                .as_u64()
-                .filter(|n| (1..=8).contains(n))
-                .ok_or("Некоректна орієнтація зображення")?;
+            let value = value.as_u64().filter(|n| (1..=8).contains(n)).ok_or(tr!(
+                "Некоректна орієнтація зображення",
+                "Invalid image orientation"
+            ))?;
             if result.is_some_and(|previous| previous != value) {
-                return Err("Файл має суперечливі поля орієнтації".into());
+                return Err(tr!(
+                    "Файл має суперечливі поля орієнтації",
+                    "The file has conflicting orientation fields"
+                ));
             }
             result = Some(value);
         }
@@ -684,15 +827,20 @@ fn orientation(metadata: &Map<String, Value>) -> Result<Option<u64>, String> {
 fn validate_image(input: &Path) -> Result<(PathBuf, Format), String> {
     let path = input
         .canonicalize()
-        .map_err(|e| format!("Файл недоступний: {e}"))?;
-    let format =
-        Format::from_path(&path).ok_or("Підтримуються JPEG, PNG, WebP, TIFF, GIF, HEIC та AVIF")?;
+        .map_err(|e| tr!("Файл недоступний: {e}", "The file is not accessible: {e}"))?;
+    let format = Format::from_path(&path).ok_or(tr!(
+        "Підтримуються JPEG, PNG, WebP, TIFF, GIF, HEIC та AVIF",
+        "Supported formats: JPEG, PNG, WebP, TIFF, GIF, HEIC and AVIF"
+    ))?;
     let file = fs::metadata(&path).map_err(|e| e.to_string())?;
     if !file.is_file() {
-        return Err("Потрібен звичайний файл".into());
+        return Err(tr!("Потрібен звичайний файл", "A regular file is required"));
     }
     if file.len() > MAX_FILE_BYTES {
-        return Err("Ліміт — 200 МБ на зображення".into());
+        return Err(tr!(
+            "Ліміт — 200 МБ на зображення",
+            "The limit is 200 MB per image"
+        ));
     }
     Ok((path, format))
 }
@@ -712,8 +860,9 @@ fn confirm_format(
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .to_lowercase();
-        return Err(format!(
-            "Вміст файлу ({actual}) не відповідає розширенню ({extension})"
+        return Err(tr!(
+            "Вміст файлу ({actual}) не відповідає розширенню ({extension})",
+            "The file content ({actual}) does not match its extension ({extension})"
         ));
     }
     Ok(())
@@ -791,7 +940,9 @@ pub fn collect_images(inputs: &[PathBuf]) -> CollectedPaths {
 
 /// Opens the system file manager with the file selected (or its folder on Linux).
 pub fn reveal(path: &Path) -> Result<(), String> {
-    let path = path.canonicalize().map_err(|_| "Файл уже не існує")?;
+    let path = path
+        .canonicalize()
+        .map_err(|_| tr!("Файл уже не існує", "The file no longer exists"))?;
     let shown = PathBuf::from(plain_path(&path));
     #[cfg(windows)]
     let status = {
@@ -807,7 +958,12 @@ pub fn reveal(path: &Path) -> Result<(), String> {
     let status = Command::new("xdg-open")
         .arg(shown.parent().unwrap_or(&shown))
         .spawn();
-    let mut child = status.map_err(|e| format!("Не вдалося відкрити файловий менеджер: {e}"))?;
+    let mut child = status.map_err(|e| {
+        tr!(
+            "Не вдалося відкрити файловий менеджер: {e}",
+            "Could not open the file manager: {e}"
+        )
+    })?;
     // Reap the helper process without blocking the command.
     thread::spawn(move || child.wait());
     Ok(())
@@ -1163,7 +1319,7 @@ mod tests {
             let output = directory.path().join("copies");
             fs::create_dir(&output).unwrap();
             let first = engine
-                .clean(&input, &output, "private", None)
+                .clean(&input, Some(&output), "private", None)
                 .unwrap_or_else(|e| panic!("{extension}: {e}"));
             assert_eq!(first.remaining_sensitive, 0, "{extension}");
             let first_bytes = fs::read(&first.output_path).unwrap();
@@ -1172,7 +1328,9 @@ mod tests {
                 pixel_payload(&first_bytes, extension),
                 "Compressed pixels changed: {extension}"
             );
-            let second = engine.clean(&input, &output, "private", None).unwrap();
+            let second = engine
+                .clean(&input, Some(&output), "private", None)
+                .unwrap();
             assert_ne!(first.output_path, second.output_path);
             assert_eq!(fs::read(&first.output_path).unwrap(), first_bytes);
             assert_eq!(fs::read(&input).unwrap(), original);
@@ -1204,7 +1362,7 @@ mod tests {
             ])
             .unwrap();
         let result = engine
-            .clean(&input, directory.path(), "location", None)
+            .clean(&input, Some(directory.path()), "location", None)
             .unwrap();
         let after = engine.inspect(Path::new(&result.output_path)).unwrap();
         assert_eq!(after.location_count, 0);
@@ -1213,12 +1371,12 @@ mod tests {
         fs::copy(&input, &fake).unwrap();
         assert!(engine.inspect(&fake).is_err());
         assert!(engine
-            .clean(&fake, directory.path(), "private", None)
+            .clean(&fake, Some(directory.path()), "private", None)
             .is_err());
         fs::write(&fake, b"broken image").unwrap();
         assert!(engine.inspect(&fake).is_err());
         assert!(engine
-            .clean(&input, directory.path(), "unsupported", None)
+            .clean(&input, Some(directory.path()), "unsupported", None)
             .is_err());
     }
 
@@ -1353,7 +1511,7 @@ mod tests {
             let output = directory.path().join("out");
             fs::create_dir(&output).unwrap();
             let result = engine
-                .clean(&input, &output, "private", None)
+                .clean(&input, Some(&output), "private", None)
                 .unwrap_or_else(|e| panic!("{name}: {e}"));
             assert_eq!(result.remaining_sensitive, 0, "{name}");
             assert!(result.removed >= 2, "{name}");
@@ -1385,7 +1543,9 @@ mod tests {
                 );
             }
 
-            let location = engine.clean(&input, &output, "location", None).unwrap();
+            let location = engine
+                .clean(&input, Some(&output), "location", None)
+                .unwrap();
             let after = engine.inspect(Path::new(&location.output_path)).unwrap();
             assert_eq!(after.location_count, 0, "{name}");
             assert!(
@@ -1445,10 +1605,10 @@ mod tests {
             )
             .unwrap();
             engine
-                .clean(&input, directory.path(), "private", None)
+                .clean(&input, Some(directory.path()), "private", None)
                 .unwrap_or_else(|e| panic!("{extension}: {e}"));
             engine
-                .clean(&input, directory.path(), "location", None)
+                .clean(&input, Some(directory.path()), "location", None)
                 .unwrap();
             if extension == "gif" {
                 continue;
@@ -1461,7 +1621,7 @@ mod tests {
                 ])
                 .unwrap();
             let result = engine
-                .clean(&input, directory.path(), "private", None)
+                .clean(&input, Some(directory.path()), "private", None)
                 .unwrap();
             let after = engine.inspect(Path::new(&result.output_path)).unwrap();
             assert!(after
@@ -1489,6 +1649,86 @@ mod tests {
             focal_length: 5.1,
             focal_length_35mm: Some(26),
         }
+    }
+
+    #[test]
+    fn replacing_cleans_the_original_in_place_and_keeps_its_time() {
+        let engine = test_engine();
+        for (extension, mode) in [("jpg", "private"), ("png", "decoy"), ("tif", "location")] {
+            let directory = tempfile::tempdir().unwrap();
+            let input = directory.path().join(format!("Фото.{extension}"));
+            fs::copy(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join(format!("tests/fixtures/sample.{extension}")),
+                &input,
+            )
+            .unwrap();
+            let tags: Vec<OsString> = [
+                "-overwrite_original",
+                "-XMP-dc:Creator=Real Person",
+                "-GPSLatitude=50.45",
+                "-GPSLatitudeRef=N",
+            ]
+            .map(OsString::from)
+            .into_iter()
+            .chain([input.as_os_str().to_owned()])
+            .collect();
+            engine.execute(&tags).unwrap();
+            let modified = fs::metadata(&input).unwrap().modified().unwrap();
+            let decoy = sample_decoy();
+            let result = engine
+                .clean(&input, None, mode, (mode == "decoy").then_some(&decoy))
+                .unwrap_or_else(|e| panic!("{extension}: {e}"));
+
+            assert_eq!(
+                result.output_path,
+                plain_path(&input.canonicalize().unwrap()),
+                "{extension}"
+            );
+            let names: Vec<_> = fs::read_dir(directory.path())
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            assert_eq!(
+                names.len(),
+                1,
+                "{extension}: no copy or temporary file is left: {names:?}"
+            );
+            assert_eq!(
+                fs::metadata(&input).unwrap().modified().unwrap(),
+                modified,
+                "{extension}"
+            );
+            let after = engine.inspect(&input).unwrap();
+            assert_eq!(after.location_count > 0, mode == "decoy", "{extension}");
+            let creator = after
+                .entries
+                .iter()
+                .any(|e| e.value.contains("Real Person"));
+            assert_eq!(creator, mode == "location", "{extension}");
+        }
+    }
+
+    #[test]
+    fn replacing_refuses_a_read_only_original() {
+        let engine = test_engine();
+        let directory = tempfile::tempdir().unwrap();
+        let input = directory.path().join("photo.jpg");
+        fs::copy(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sample.jpg"),
+            &input,
+        )
+        .unwrap();
+        let original = fs::read(&input).unwrap();
+        let mut permissions = fs::metadata(&input).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&input, permissions.clone()).unwrap();
+        assert!(engine.clean(&input, None, "private", None).is_err());
+        assert_eq!(fs::read(&input).unwrap(), original);
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        fs::set_permissions(&input, permissions).unwrap();
     }
 
     #[test]
@@ -1527,7 +1767,7 @@ mod tests {
             let original = fs::read(&input).unwrap();
 
             let result = engine
-                .clean(&input, directory.path(), "decoy", Some(&decoy))
+                .clean(&input, Some(directory.path()), "decoy", Some(&decoy))
                 .unwrap_or_else(|e| panic!("{extension}: {e}"));
             assert_eq!(fs::read(&input).unwrap(), original, "{extension}");
             assert_eq!(result.remaining_sensitive, 0, "{extension}");
@@ -1597,14 +1837,19 @@ mod tests {
             change(&mut decoy);
             assert!(decoy.validate().is_err(), "{decoy:?}");
             assert!(engine
-                .clean(&input, directory.path(), "decoy", Some(&decoy))
+                .clean(&input, Some(directory.path()), "decoy", Some(&decoy))
                 .is_err());
         }
         assert!(engine
-            .clean(&input, directory.path(), "decoy", None)
+            .clean(&input, Some(directory.path()), "decoy", None)
             .is_err());
         assert!(engine
-            .clean(&input, directory.path(), "private", Some(&sample_decoy()))
+            .clean(
+                &input,
+                Some(directory.path()),
+                "private",
+                Some(&sample_decoy())
+            )
             .is_err());
     }
 }

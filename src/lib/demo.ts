@@ -1,7 +1,7 @@
 // Sample data for reviewing the interface in a plain browser (`npm run dev`, then `/?demo`).
 // Nothing here touches files; the desktop app never loads it.
 import type { CleanResult, ImageInfo, MetadataEntry, Mode } from './types';
-import { basename, dirname } from './format';
+import { basename } from './format';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -74,12 +74,12 @@ export async function demoImage(path: string): Promise<ImageInfo> {
   };
 }
 
-export async function demoClean(path: string, outputDir: string, mode: Mode): Promise<CleanResult> {
+export async function demoClean(path: string, outputDir: string | null, mode: Mode): Promise<CleanResult> {
   await wait(600);
   const info = await demoImage(path);
   const name = basename(path).replace(/(\.[^.]+)$/, '_clean$1');
   return {
-    outputPath: `${outputDir || dirname(path)}\\${name}`,
+    outputPath: outputDir === null ? path : `${outputDir}\\${name}`,
     remainingSensitive: mode === 'location' ? info.sensitiveCount - info.locationCount : 0,
     removed: mode === 'location' ? info.locationCount : info.sensitiveCount,
     pixelsVerified: true,

@@ -3,12 +3,14 @@
   import { queue } from '../lib/queue.svelte';
   import { settings } from '../lib/settings.svelte';
   import { categorize, findings } from '../lib/categories';
-  import { count, dirname, errorText, fileSize, FIELDS, PRIVATE_FIELDS } from '../lib/format';
+  import { dirname, errorText, fileSize } from '../lib/format';
+  import { i18n } from '../lib/i18n.svelte';
   import * as api from '../lib/api';
 
   let query = $state('');
   let showTechnical = $state(false);
   let previewFailed = $state<Record<string, boolean>>({});
+  const t = $derived(i18n.t);
 
   const item = $derived(queue.selected);
   const image = $derived(item?.image);
@@ -34,21 +36,21 @@
   }
 </script>
 
-<section class="pane" aria-label="Відомості про зображення">
+<section class="pane" aria-label={t.inspector}>
   {#if !item}
     <div class="placeholder">
-      <p>Виберіть зображення у списку, щоб побачити, які дані в ньому записані.</p>
+      <p>{t.placeholder}</p>
     </div>
   {:else}
     <div class="scroll">
       {#if image}
         <div class="preview">
           {#if previewUrl && !previewFailed[item.path]}
-            <img src={previewUrl} alt={`Попередній перегляд: ${item.name}`} onerror={() => { previewFailed[item.path] = true; }} />
+            <img src={previewUrl} alt={t.previewAlt(item.name)} onerror={() => { previewFailed[item.path] = true; }} />
           {:else}
             <div class="no-preview">
               <Icon name="image" size={28} />
-              <span>Попередній перегляд {image.format} недоступний</span>
+              <span>{t.noPreview(image.format)}</span>
             </div>
           {/if}
         </div>
@@ -59,53 +61,49 @@
         <p class="path" title={item.path}>{dirname(item.path)}</p>
         {#if image}
           <p class="facts">
-            {image.format} · {fileSize(image.size)}{#if image.width && image.height} · {image.width}×{image.height} пкс{/if}
+            {image.format} · {fileSize(image.size)}{#if image.width && image.height} · {image.width}×{image.height} {t.pixels}{/if}
           </p>
         {/if}
       </header>
 
       {#if item.status === 'error'}
         <div class="callout bad" role="alert">
-          <strong>{item.failedStep === 'read' ? 'Файл не вдалося прочитати' : 'Копію не збережено'}</strong>
+          <strong>{item.failedStep === 'read' ? t.readError : t.cleanError}</strong>
           <p>{item.error}</p>
-          <button class="button small" disabled={queue.phase !== 'idle'} onclick={() => queue.retry(item.path)}><Icon name="retry" size={14} /> Спробувати ще раз</button>
+          <button class="button small" disabled={queue.phase !== 'idle'} onclick={() => queue.retry(item.path)}><Icon name="retry" size={14} /> {t.retry}</button>
         </div>
       {:else if item.status === 'done' && item.result}
         <div class="callout ok">
-          <strong>Очищену копію збережено</strong>
+          <strong>{item.replaced ? t.originalReplaced : t.copySaved}</strong>
           <p>
-            Прибрано {count(item.result.removed, FIELDS)}.
-            {item.result.pixelsVerified ? 'Дані зображення звірено: пікселі не змінилися.' : 'Повторне читання не знайшло цільових полів.'}
+            {t.removed(item.result.removed)}
+            {item.result.pixelsVerified ? t.pixelsVerified : t.fieldsVerified}
           </p>
           {#if item.decoy}
             <p>
-              Записано {count(item.result.written, ['вигадане поле', 'вигадані поля', 'вигаданих полів'])}:
+              {t.written(item.result.written)}
               {item.decoy.make} {item.decoy.model}, {item.decoy.dateTime.replace(/^(\d{4}):(\d{2}):(\d{2})/, '$3.$2.$1')}
               (UTC{item.decoy.offset}), {item.decoy.latitude.toFixed(5)}, {item.decoy.longitude.toFixed(5)}.
             </p>
           {/if}
           <p class="output" title={item.result.outputPath}>{item.result.outputPath}</p>
-          <button class="button small" onclick={() => reveal(item.result!.outputPath)}><Icon name="reveal" size={14} /> Показати у теці</button>
+          <button class="button small" onclick={() => reveal(item.result!.outputPath)}><Icon name="reveal" size={14} /> {t.reveal}</button>
         </div>
       {:else if image}
         <div class="summary">
           {#if image.sensitiveCount}
-            <p><strong class="private">{count(image.sensitiveCount, PRIVATE_FIELDS)}</strong>: {kinds.join(', ')}.</p>
+            <p><strong class="private">{t.privateFields(image.sensitiveCount)}</strong>: {kinds.join(', ')}.</p>
             {#if settings.mode === 'decoy'}
               <p class="hint">
-                {image.format === 'GIF'
-                  ? 'GIF буде лише очищено: вигадані дані камери в GIF виглядали б неправдоподібно.'
-                  : 'Їх буде прибрано, а замість них записано вигадані пристрій, дату, місце й параметри зйомки.'}
+                {image.format === 'GIF' ? t.gifDecoy : t.decoyHint}
               </p>
             {:else if settings.mode === 'location'}
               <p class="hint">
-                {image.locationCount
-                  ? `Режим «Лише геолокація» прибере ${count(image.locationCount, FIELDS)}, решта залишиться.`
-                  : 'Геолокації немає: у режимі «Лише геолокація» копія майже не відрізнятиметься.'}
+                {image.locationCount ? t.locationHint(image.locationCount) : t.noLocationHint}
               </p>
             {/if}
           {:else}
-            <p>Приватних полів не знайдено. Копія все одно пройде повторну перевірку.</p>
+            <p>{t.nothingPrivate}</p>
           {/if}
         </div>
       {/if}
@@ -116,9 +114,9 @@
         <div class="filters">
           <label class="search">
             <Icon name="search" size={14} />
-            <input type="search" placeholder="Пошук у полях" bind:value={query} aria-label="Пошук у метаданих" />
+            <input type="search" placeholder={t.search} bind:value={query} aria-label={t.searchLabel} />
           </label>
-          <label class="check"><input type="checkbox" bind:checked={showTechnical} /> Технічні дані ({technicalCount})</label>
+          <label class="check"><input type="checkbox" bind:checked={showTechnical} /> {t.technical(technicalCount)}</label>
         </div>
 
         {#each categories as category (category.id)}
@@ -134,12 +132,11 @@
             </dl>
           </section>
         {:else}
-          <p class="nothing">{query ? 'Нічого не знайдено.' : 'Тут порожньо. Увімкніть «Технічні дані», щоб побачити решту полів.'}</p>
+          <p class="nothing">{query ? t.notFound : t.onlyTechnical}</p>
         {/each}
 
         <p class="scope">
-          Показано дані оригіналу. Колірний профіль і орієнтація зберігаються. Назва файлу, системні дати
-          й те, що видно на самому зображенні, не змінюються.
+          {item.replaced && item.status === 'done' ? t.scopeReplaced : t.scopeOriginal} {t.scope}
         </p>
       {/if}
     </div>

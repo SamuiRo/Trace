@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, cp, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { resolve, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
@@ -21,12 +21,27 @@ if (process.platform !== 'win32') {
   try { await readFile(join(runtime, 'BUILD-INFO.json')); }
   catch { throw new Error('Bundled Perl is missing. Run npm run prepare:runtime first.'); }
 }
+/**
+ * Perl installs its library read-only. Tauri copies resources into target/ on
+ * every build, and a second build (clippy after tests) cannot overwrite them.
+ */
+async function addOwnerWrite(directory) {
+  for (const entry of await readdir(directory, { recursive: true })) {
+    const path = join(directory, entry);
+    const info = await lstat(path);
+    if (!info.isSymbolicLink()) await chmod(path, info.mode | 0o200);
+  }
+}
+
 await mkdir(resources, { recursive: true });
 let previousMoved = false;
 try {
   await cp(source, staging, { recursive: true });
   if (process.platform === 'win32') await prepareWindowsRuntime(staging);
-  if (process.platform !== 'win32') await cp(runtime, join(staging, 'runtime'), { recursive: true, dereference: true });
+  if (process.platform !== 'win32') {
+    await cp(runtime, join(staging, 'runtime'), { recursive: true, dereference: true });
+    await addOwnerWrite(staging);
+  }
   await writeFile(join(staging, 'engine-info.json'), `${JSON.stringify({ platform: process.platform, arch: process.arch, exiftoolPackageVersion: EXIFTOOL_PACKAGE_VERSION, perlRuntime: process.platform === 'win32' ? 'vendored-windows' : PERL_VERSION }, null, 2)}\n`);
   await validateEngineLayout(staging);
   const version = runEngine(staging, ['-ver']).trim();

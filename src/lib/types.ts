@@ -38,7 +38,8 @@ export interface CollectedPaths {
 }
 
 export type Mode = 'private' | 'location' | 'decoy';
-export type Destination = 'beside' | 'folder';
+export type Destination = 'beside' | 'folder' | 'replace';
+export type Lang = 'uk' | 'en';
 export type Theme = 'system' | 'light' | 'dark';
 
 export interface QueueItem {
@@ -50,6 +51,8 @@ export interface QueueItem {
   failedStep?: 'read' | 'clean';
   error?: string;
   result?: CleanResult;
+  /** The original itself was overwritten with the verified result. */
+  replaced?: boolean;
   /** The replacement values written in decoy mode. */
   decoy?: Decoy;
 }

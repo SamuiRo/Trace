@@ -40,6 +40,7 @@ interface Device {
 
 interface City {
   name: string;
+  nameEn: string;
   lat: number;
   lon: number;
   alt: number;
@@ -60,23 +61,23 @@ const DEVICES: Device[] = [
 ];
 
 const CITIES: City[] = [
-  { name: 'Київ', lat: 50.4501, lon: 30.5234, alt: 179, zone: 'Europe/Kyiv' },
-  { name: 'Львів', lat: 49.8419, lon: 24.0315, alt: 296, zone: 'Europe/Kyiv' },
-  { name: 'Одеса', lat: 46.4825, lon: 30.7233, alt: 40, zone: 'Europe/Kyiv' },
-  { name: 'Варшава', lat: 52.2297, lon: 21.0122, alt: 100, zone: 'Europe/Warsaw' },
-  { name: 'Краків', lat: 50.0647, lon: 19.945, alt: 219, zone: 'Europe/Warsaw' },
-  { name: 'Прага', lat: 50.0755, lon: 14.4378, alt: 235, zone: 'Europe/Prague' },
-  { name: 'Відень', lat: 48.2082, lon: 16.3738, alt: 190, zone: 'Europe/Vienna' },
-  { name: 'Берлін', lat: 52.52, lon: 13.405, alt: 34, zone: 'Europe/Berlin' },
-  { name: 'Лісабон', lat: 38.7223, lon: -9.1393, alt: 45, zone: 'Europe/Lisbon' },
-  { name: 'Барселона', lat: 41.3874, lon: 2.1686, alt: 12, zone: 'Europe/Madrid' },
-  { name: 'Рим', lat: 41.9028, lon: 12.4964, alt: 21, zone: 'Europe/Rome' },
-  { name: 'Париж', lat: 48.8566, lon: 2.3522, alt: 35, zone: 'Europe/Paris' },
-  { name: 'Амстердам', lat: 52.3676, lon: 4.9041, alt: 2, zone: 'Europe/Amsterdam' },
-  { name: 'Вільнюс', lat: 54.6872, lon: 25.2797, alt: 112, zone: 'Europe/Vilnius' },
-  { name: 'Будапешт', lat: 47.4979, lon: 19.0402, alt: 102, zone: 'Europe/Budapest' },
-  { name: 'Тбілісі', lat: 41.7151, lon: 44.8271, alt: 490, zone: 'Asia/Tbilisi' },
-  { name: 'Стамбул', lat: 41.0082, lon: 28.9784, alt: 39, zone: 'Europe/Istanbul' },
+  { name: 'Київ', nameEn: 'Kyiv', lat: 50.4501, lon: 30.5234, alt: 179, zone: 'Europe/Kyiv' },
+  { name: 'Львів', nameEn: 'Lviv', lat: 49.8419, lon: 24.0315, alt: 296, zone: 'Europe/Kyiv' },
+  { name: 'Одеса', nameEn: 'Odesa', lat: 46.4825, lon: 30.7233, alt: 40, zone: 'Europe/Kyiv' },
+  { name: 'Варшава', nameEn: 'Warsaw', lat: 52.2297, lon: 21.0122, alt: 100, zone: 'Europe/Warsaw' },
+  { name: 'Краків', nameEn: 'Kraków', lat: 50.0647, lon: 19.945, alt: 219, zone: 'Europe/Warsaw' },
+  { name: 'Прага', nameEn: 'Prague', lat: 50.0755, lon: 14.4378, alt: 235, zone: 'Europe/Prague' },
+  { name: 'Відень', nameEn: 'Vienna', lat: 48.2082, lon: 16.3738, alt: 190, zone: 'Europe/Vienna' },
+  { name: 'Берлін', nameEn: 'Berlin', lat: 52.52, lon: 13.405, alt: 34, zone: 'Europe/Berlin' },
+  { name: 'Лісабон', nameEn: 'Lisbon', lat: 38.7223, lon: -9.1393, alt: 45, zone: 'Europe/Lisbon' },
+  { name: 'Барселона', nameEn: 'Barcelona', lat: 41.3874, lon: 2.1686, alt: 12, zone: 'Europe/Madrid' },
+  { name: 'Рим', nameEn: 'Rome', lat: 41.9028, lon: 12.4964, alt: 21, zone: 'Europe/Rome' },
+  { name: 'Париж', nameEn: 'Paris', lat: 48.8566, lon: 2.3522, alt: 35, zone: 'Europe/Paris' },
+  { name: 'Амстердам', nameEn: 'Amsterdam', lat: 52.3676, lon: 4.9041, alt: 2, zone: 'Europe/Amsterdam' },
+  { name: 'Вільнюс', nameEn: 'Vilnius', lat: 54.6872, lon: 25.2797, alt: 112, zone: 'Europe/Vilnius' },
+  { name: 'Будапешт', nameEn: 'Budapest', lat: 47.4979, lon: 19.0402, alt: 102, zone: 'Europe/Budapest' },
+  { name: 'Тбілісі', nameEn: 'Tbilisi', lat: 41.7151, lon: 44.8271, alt: 490, zone: 'Asia/Tbilisi' },
+  { name: 'Стамбул', nameEn: 'Istanbul', lat: 41.0082, lon: 28.9784, alt: 39, zone: 'Europe/Istanbul' },
 ];
 
 /** iOS releases with their month; a shot only gets a version that existed then. */
@@ -188,8 +189,9 @@ export function expandProfile(profile: DecoyProfile, count: number): Decoy[] {
   return decoys;
 }
 
-export function describeProfile(profile: DecoyProfile): string {
-  const date = new Intl.DateTimeFormat('uk-UA', { timeZone: profile.city.zone, day: 'numeric', month: 'long', year: 'numeric' })
+export function describeProfile(profile: DecoyProfile, locale: string): string {
+  const date = new Intl.DateTimeFormat(locale, { timeZone: profile.city.zone, day: 'numeric', month: 'long', year: 'numeric' })
     .format(new Date(profile.start));
-  return `${profile.device.label} · ${profile.city.name} · ${date}`;
+  const city = locale.startsWith('uk') ? profile.city.name : profile.city.nameEn;
+  return `${profile.device.label} · ${city} · ${date}`;
 }
