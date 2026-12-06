@@ -21,8 +21,12 @@ function execute(executable, args, options = {}) {
   return result;
 }
 
+// Symbolic links are not followed, so this bound only guards against a broken
+// archive. AppImages bundle GTK/WebKit data trees that go well past 12 levels.
+const MAX_DEPTH = 40;
+
 async function walk(directory, depth = 0) {
-  if (depth > 12) throw new Error('Unexpected package directory depth');
+  if (depth > MAX_DEPTH) throw new Error(`Unexpected package directory depth: ${directory}`);
   const result = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
