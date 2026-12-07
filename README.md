@@ -1,214 +1,163 @@
 # Trace
 
-Локальна desktop-програма для перегляду й очищення метаданих зображень.
-Tauri 2 · Rust · Svelte 5 · TypeScript · ExifTool. Ліцензія власного коду — MIT.
+[![Desktop checks](https://github.com/SamuiRo/Trace/actions/workflows/desktop.yml/badge.svg)](https://github.com/SamuiRo/Trace/actions/workflows/desktop.yml)
+[![Latest release](https://img.shields.io/github/v/release/SamuiRo/Trace?include_prereleases)](https://github.com/SamuiRo/Trace/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-## Стан
+Trace is a desktop app for Windows, macOS and Linux. It shows the metadata hidden
+in your photos, then removes it or replaces it with invented values. Location,
+author, camera and timestamps are covered. Everything runs on your computer: there
+are no servers, accounts or telemetry.
 
-Перший робочий прототип, а не готовий публічний реліз. На Windows перевіряються
-читання й очищення JPEG, PNG, WebP, TIFF, GIF, HEIC/HEIF та AVIF, українські шляхи,
-орієнтація, незмінність даних зображення, збереження оригіналів і захист від
-перезапису копій.
+> **Status: early release (0.x).** Trace works and is tested on every build, but the
+> packages are not code-signed yet. Read [Limitations](#limitations) before relying
+> on it for anything sensitive.
 
-Можливості інтерфейсу: додавання файлів і цілих тек (перетягуванням або кнопками),
-попередній перегляд, метадані за категоріями (геолокація, автор, дати, пристрій,
-опис, параметри зйомки, технічні), пошук у полях, копії поруч з оригіналом або в
-окрему теку чи заміна самого оригіналу, «Показати у теці», повтор для файлів з
-помилкою, світла й темна теми, українська та англійська мови (за замовчуванням —
-мова системи). Режим, місце результату, тема й мова запам’ятовуються. Клавіші: `Ctrl+O` — файли,
-`Ctrl+Shift+O` — тека, `Ctrl+Enter` — очистити, `↑`/`↓` — вибір, `Delete` —
-прибрати зі списку, `Esc` — зупинити.
-Додано рецепт власного переносимого Perl для macOS/Linux та CI-матрицю чотирьох
-платформ. На цьому Windows-комп’ютері Unix-збірки не виконувались: потрібен перший
-нативний запуск GitHub Actions і перевірка встановлення на чистих системах.
+## Contents
 
-## Розробка на Windows
+- [Features](#features)
+- [Download](#download)
+- [Using Trace](#using-trace)
+- [What gets removed](#what-gets-removed)
+- [Limitations](#limitations)
+- [Building from source](#building-from-source)
+- [Documentation](#documentation)
+- [License](#license)
 
-Потрібні Node.js/npm, Rust stable із MSVC, Microsoft C++ Build Tools із Windows SDK
-та WebView2. Перевірене середовище: Node 22.17, Rust 1.99.1, Build Tools 2019.
+## Features
 
-```powershell
-npm ci
-npm run desktop:dev
-```
+- **See what a photo reveals.** Fields are grouped into location, author and rights,
+  dates, device and software, description, camera settings and technical data.
+  You can search across all of them.
+- **Three cleaning modes:**
+  - *All private data* removes GPS, author, device, dates, comments and other
+    embedded fields.
+  - *Location only* removes GPS and known place fields and keeps everything else.
+  - *Replace with invented* writes a plausible but fake device, date, place and
+    camera settings in place of the real ones.
+- **Choose where results go:**
+  - *Copy beside* saves the result as `photo_clean.jpg` next to the original.
+  - *Copy to folder* saves copies in a separate folder.
+  - *Replace original* overwrites the file itself, after you confirm.
+- **Every result is verified.** The image data is hashed before and after cleaning,
+  and the file is read again to look for any field that should be gone. If a check
+  fails, the result is not saved.
+- **Formats:** JPEG, PNG, WebP, TIFF, GIF, HEIC/HEIF and AVIF.
+- **Batch work:** drop files or whole folders. Folders are scanned with their
+  subfolders. You can stop a batch at any time and retry failed files.
+- **Interface in English and Ukrainian**, with light and dark themes. Trace starts in
+  your system language, and your choices are remembered.
 
-ExifTool завантажується як зафіксована optional npm-залежність для відповідної ОС.
-Для підтримки Unicode-шляху встановлення у Windows підготовка створює окремий
-`trace-perl.exe` із UTF-8 process manifest через `mt.exe` зі встановленого Windows
-SDK. Оригінальний `perl.exe` і його маніфест зберігаються. Це налаштування лише
-робочого процесу; системна кодова сторінка Windows не змінюється.
-Мінімальна ціль Windows — Windows 10 version 1903, x64.
+## Download
 
-`prepare:engine` спочатку перевіряє весь пакет із runtime та ліцензіями, запускає
-ExifTool без PATH, а тоді замінює попередній компонент у ресурсах програми.
-Якщо optional-залежності вимкнені у вашому npm, увімкніть їх для цього проєкту.
-Для Windows користувачам не потрібні Node, Rust, Perl чи окремий ExifTool.
+Get the latest build from the [Releases page](https://github.com/SamuiRo/Trace/releases).
+Each release includes `SHA256SUMS.txt`, which you can use to check the files.
 
-Скрипт `tauri` також знаходить Rust у стандартній папці rustup, якщо запущений
-редактор ще не успадкував оновлений PATH.
+| Platform | File | Notes |
+| --- | --- | --- |
+| Windows 10 1903+ x64 | `Trace_<version>_x64-setup.exe` | Installs for the current user only and needs no admin rights. Includes WebView2. |
+| Windows 10 1903+ x64, portable | `Trace_<version>_x64-portable.zip` | Unpack anywhere and run `Trace.exe`. Needs WebView2, which Windows 11 and updated Windows 10 already have. |
+| macOS 11+, Apple Silicon | `Trace_<version>_aarch64.dmg` | |
+| macOS 11+, Intel | `Trace_<version>_x64.dmg` | |
+| Linux x64 | `Trace_<version>_amd64.deb` or `.AppImage` | Built on Ubuntu 22.04. Needs WebKitGTK 4.1. |
 
-```powershell
-npm run build
-cargo test --manifest-path src-tauri/Cargo.toml
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-npm run desktop:build
-```
+No other software is needed: ExifTool and its Perl runtime are bundled with the app.
 
-Перед Rust-тестами виконайте `npm run prepare:runtime` і `npm run prepare:engine`
-(або `desktop:dev`). На Windows перша команда не завантажує нічого: Perl уже
-включений до пакета ExifTool.
-Тести викликають справжній включений ExifTool на синтетичних маленьких зображеннях;
-користувацькі файли не використовуються. Для огляду самого інтерфейсу: `npm run dev`,
-а з прикладами даних — `http://127.0.0.1:1420/?demo` (у desktop-збірці демо не вмикається).
-У звичайному браузері файлові операції вимкнені.
+**Unsigned builds.** Your system will warn you the first time you open Trace:
 
-## Пакування
+- **Windows:** SmartScreen blocks the first launch. Click **More info**, then **Run anyway**.
+- **macOS:** right-click the app and choose **Open**. You can also allow it in
+  **System Settings → Privacy & Security**.
 
-- Windows x64: NSIS `Setup.exe`, встановлення для поточного користувача. WebView2
-  включається як офлайн-інсталятор; це збільшує завантаження, але дозволяє встановлення
-  без мережі. Потрібне тестування на чистій Windows VM та підписування перед релізом.
-- Windows x64 portable: `npm run package:portable` після `desktop:build` складає
-  `Trace_<версія>_x64-portable.zip` (`Trace.exe`, тека `engine`, ліцензії). Розпакувати
-  й запустити; потрібен уже встановлений WebView2. Налаштування зберігаються в
-  профілі користувача, а не поруч із програмою.
-- macOS: `.app`/`.dmg`, окремо Apple Silicon та Intel; мінімальна ціль — macOS 11.
-  Тестові збірки мають ad-hoc підпис. Для звичайного публічного встановлення потрібні
-  Developer ID і нотаризація; ad-hoc їх не замінює.
-- Linux x64: `.deb`/AppImage; базова система збірки — Ubuntu 22.04. Системні залежності
-  WebKitGTK/GTK обробляє пакувальник. Це не обіцянка сумісності з кожним дистрибутивом.
-- Unix: `prepare:runtime` завантажує Perl 5.42.3 з CPAN, перевіряє зафіксований SHA-256,
-  компілює з relocatable `@INC`, виконує тести Perl і встановлює лише в `.trace-cache/`.
-  Потрібні C-компілятор, make і tar лише на машині розробника/CI. Перша збірка довша;
-  наступні використовують перевірений кеш. До Trace копіюється власний runtime:
-  адаптер не шукає системний Perl і не використовує модулі користувача.
+## Using Trace
 
-Скрипти призначені для нативних збірок відповідної ОС й архітектури. Крос-компіляція
-та universal macOS-пакети поки не підтримуються.
+1. Drop photos or folders onto the window, or use **Add files** or **Add folder**.
+2. Select a file to see its preview and metadata. The list marks files that contain
+   private data or a location.
+3. Under **Data**, choose a mode. Under **Result**, choose where the output goes.
+4. Click **Clean**. A summary shows what was removed or written for each file.
 
-Збірка на іншій платформі:
+Originals are never touched unless you choose **Replace original**. In that mode
+there is no backup, so the original metadata cannot be restored.
+
+### Keyboard shortcuts
+
+On macOS, use <kbd>⌘</kbd> instead of <kbd>Ctrl</kbd>.
+
+| Keys | Action |
+| --- | --- |
+| <kbd>Ctrl</kbd>+<kbd>O</kbd> | Add files |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> | Add a folder |
+| <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Clean |
+| <kbd>↑</kbd> / <kbd>↓</kbd> | Select the previous or next file |
+| <kbd>Delete</kbd> | Remove the selected file from the list |
+| <kbd>Esc</kbd> | Stop after the current file |
+
+## What gets removed
+
+| Kept | Removed in *All private data* |
+| --- | --- |
+| Pixels: verified unchanged by hash | GPS coordinates and place names |
+| Colour profile (ICC) and colour space | Author, copyright, owner |
+| Orientation (except GIF, which has none) | Capture and modification dates |
+| File name and file system dates | Camera, lens, phone model and software |
+| | Titles, descriptions, comments, keywords |
+| | Camera settings and unknown embedded fields |
+
+*Location only* removes just the first row of the right column. *Replace with
+invented* removes the whole column and writes a consistent fake set: one device, one
+city, and shots a few minutes and a few hundred metres apart. Dates, timezone and OS
+versions match the chosen device and city.
+
+See [How cleaning works](docs/how-it-works.md) for the full details.
+
+## Limitations
+
+- **Metadata only.** Faces, street signs, screens or reflections in the picture
+  itself are not changed, and neither is the file name.
+- **ExifTool's view.** Verification covers everything ExifTool can read. It is not an
+  independent audit of every byte in the file.
+- **The colour profile is kept whole.** An ICC profile can contain descriptive text.
+- **Invented metadata is not forensic-proof.** Maker notes, thumbnails and
+  sensor-specific fields are not faked, so expert analysis can detect the
+  substitution. GIF files are only cleaned in this mode.
+- **Not covered:** XMP sidecar files, NTFS alternate data streams and file system
+  timestamps.
+- **Hard links** to a replaced file keep pointing at the old version.
+- **Limits:** files up to 200 MB. Folder scans go up to 8 levels deep and 2,000
+  files, and skip hidden items and symbolic links.
+- **HEIC tests use synthetic files.** Testing on real iPhone and Android photos is
+  still pending.
+
+## Building from source
+
+You need Node.js 22+, stable Rust, and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/)
+for your platform. On Windows, that means the MSVC Build Tools with the Windows SDK
+and WebView2.
 
 ```sh
-npm run desktop:build -- --config src-tauri/tauri.linux.conf.json
-# або на macOS:
-npm run desktop:build -- --config src-tauri/tauri.macos.conf.json
+npm ci
+npm run desktop:dev     # run the app in development mode
+npm run desktop:build   # build installers into src-tauri/target/release/bundle
 ```
 
-## Автоматичні перевірки й перевірка пакетів
+To preview the interface in a browser with sample data, run `npm run dev` and open
+<http://127.0.0.1:1420/?demo>.
 
-`.github/workflows/desktop.yml` перевіряє Windows x64, Linux x64, macOS arm64 та
-macOS x64: Node-тести пакування, власний runtime, frontend, Rust-тести й Clippy.
-Дії GitHub зафіксовані точними SHA; перевірки мають лише дозвіл читання репозиторію.
+Tests, packaging and the release process are covered in the
+[development guide](docs/development.md).
 
-Звичайні push/PR запускають перевірки. Для тестових інсталяторів вручну запустіть
-**Desktop checks and test packages** з `package=true`: перевірені пакети й звіти
-зберігаються як Actions artifacts на сім днів.
+## Documentation
 
-### Реліз
+- [How cleaning works](docs/how-it-works.md): the pipeline, verification, format notes and invented metadata.
+- [Development guide](docs/development.md): setup, tests, packaging, CI, releases and project layout.
+- [Changelog](CHANGELOG.md)
+- [Third-party notices](THIRD_PARTY_NOTICES.md)
 
-1. Підніміть версію в `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`,
-   `src-tauri/Cargo.lock` і `src-tauri/tauri.conf.json`, закомітьте й запуште.
-2. Створіть і запуште тег: `git tag v0.3.0` → `git push origin v0.3.0`.
-3. `.github/workflows/release.yml` звіряє тег із версіями, проганяє всі перевірки
-   на чотирьох платформах, збирає й перевіряє пакети (інсталятор і portable-zip для
-   Windows, DMG для macOS, DEB і AppImage для Linux) та прикріплює їх разом із
-   `SHA256SUMS.txt` до **чернетки** релізу. Версії `0.x` позначаються як pre-release.
-4. Перегляньте чернетку на GitHub (Releases) і опублікуйте її вручну.
+## License
 
-Повторний запуск оновлює файли чернетки, але не чіпає вже опублікований реліз.
-Лише крок створення чернетки має право запису (`contents: write`). Пакети не
-підписані: у примітках до релізу є інструкція для SmartScreen і Gatekeeper.
+Trace's own code is released under the [MIT License](LICENSE).
 
-Локально:
-
-```powershell
-npm run test:packaging
-npm run verify:engine
-npm run verify:package -- src-tauri/target/release/bundle/nsis/Trace_0.3.0_x64-setup.exe
-```
-
-`verify:package` витягає вміст NSIS/DEB/AppImage або читає APP/DMG на відповідній ОС.
-Windows-перевірка потребує 7-Zip лише для розробки; інсталятор не запускається,
-реєстр, ярлики та системний WebView не змінюються. DMG монтується лише для читання.
-Двигун копіюється в інший шлях із пробілами й українськими символами, перевіряється
-з порожнім PATH; потім Rust-тести очищення запускаються саме з цією копією та
-навмисно некоректними користувацькими налаштуваннями Perl. Звіт із SHA-256 пакета —
-у `.trace-cache/reports/`. Це перевірка вмісту й компонента очищення, а не повний
-тест майстра встановлення, Gatekeeper/SmartScreen чи запуску UI на чистій ОС.
-
-## Поведінка та межі очищення
-
-- Файли обробляються локально, по одному; немає серверів, телеметрії чи CDN.
-- Ліміт — 200 МБ на файл, 60 секунд на один виклик ExifTool, 4 МБ його відповіді.
-- Зупинка черги завершує поточний файл і не починає наступний.
-- Режим приватних метаданих видаляє вбудовані поля через ExifTool, зберігаючи ICC,
-  EXIF ColorSpace й орієнтацію. Профіль ICC може містити описові дані й залишається
-  цілком. Це не гарантія повної анонімності зображення.
-- Геолокація: GPS і відомі структуровані поля місця. Довільні адреси у коментарях,
-  підписах і самих пікселях цей режим не розпізнає.
-- Назви, системні дати, NTFS ADS та побічні файли XMP не очищуються. Теги можуть
-  містити впізнавані дані навіть у технічних полях; панель показує доступні поля.
-- Копія спочатку обробляється у тимчасовому файлі в обраній папці. За помилок чи
-  попереджень перевірки її не публікуємо. Готові імена: `photo_clean.jpg`,
-  `photo_clean_1.jpg` тощо. Оригінали в цих режимах не перезаписуються.
-- «Замінити оригінал» (після підтвердження) проходить ту саму обробку й перевірку
-  у тимчасовому файлі поруч, а тоді одним перейменуванням підставляє його замість
-  оригіналу, зберігаючи права доступу й дату зміни. Якщо перевірка не пройдена, файл
-  лише для читання або змінився під час обробки, оригінал лишається як був. Копії
-  не створюється, тож повернути початкові метадані неможливо. Жорсткі посилання на
-  файл після заміни вказують на стару версію.
-- Повторне читання шукає залишкові поля в межах відомостей, які розуміє ExifTool.
-  Це не незалежний аудит усіх можливих даних у контейнері.
-- Невідомі вбудовані поля позначаємо як потенційно приватні, тому деякі зображення
-  можуть бути відхилені консервативною перевіркою.
-- Незмінність пікселів перевіряється під час кожного очищення: ExifTool рахує
-  `ImageDataHash` (SHA-256 лише даних зображення) до й після. Якщо хеш змінився,
-  копію не зберігаємо. Для GIF ExifTool такого хешу не має: там тест порівнює
-  блоки зображення, а програма покладається на повторне читання метаданих.
-- TIFF: каталог IFD0 і є зображенням, тому `-all=` не прибирає з нього описові
-  поля (Artist, Make, Software…). Їх видаляємо поіменно, а мінорне попередження
-  ExifTool (`-m`) не вважаємо помилкою; рішення ухвалює повторне читання.
-- HEIC/HEIF/AVIF: структурні блоки контейнера (бренди, властивості, конфігурація
-  кодека) видалити неможливо, тож група QuickTime вважається технічною, якщо назва
-  поля не вказує на дати, пристрій, автора, місце чи опис. Перевірено на синтетичних
-  файлах; HEIC-фікстура — AVIF-контейнер із брендом `heic`, бо в робочому середовищі
-  немає HEVC-кодувальника. Потрібна перевірка на справжніх знімках iPhone/Android.
-- GIF не зберігає EXIF, а переглядачі ігнорують його орієнтацію, тому вона не
-  переноситься в копію.
-- Попередній перегляд: оригінал до 48 МБ, якщо системний WebView вміє його показати
-  (TIFF — ні, HEIC — лише macOS). Інакше вбудована JPEG-мініатюра, якщо вона є.
-- Режим «Замінити вигаданими»: у тому самому виклику ExifTool спершу видаляються
-  всі приватні поля, а потім записуються правдоподібні: виробник, модель, версія
-  ПЗ й об’єктив, дати з часовим поясом, GPS із висотою та UTC-штампом, витримка,
-  діафрагма, ISO, фокусна відстань. Одна пачка — одна вигадана «прогулянка»:
-  той самий пристрій і місто, кадри через кілька хвилин і за кількасот метрів один
-  від одного, денний час, дата після виходу моделі, версія iOS, що існувала на ту
-  дату, і реальний часовий пояс міста з урахуванням літнього часу. Генератор
-  (`src/lib/decoy.ts`) працює в інтерфейсі. Rust приймає лише типізовану структуру,
-  перевіряє кожне значення (набір символів, формат дат, діапазони) і сам визначає
-  теги. Після запису перевіряється, що з приватних полів лишилися тільки вигадані.
-  Межі: немає maker notes, мініатюр і полів конкретного сенсора, тож криміналістичний
-  аналіз може розпізнати підміну. Довідник пристроїв, міст і версій iOS треба
-  оновлювати. GIF у цьому режимі лише очищується.
-- Перетягнуті теки обходяться рекурсивно: до 8 рівнів і 2000 файлів, без прихованих
-  елементів і символьних посилань.
-
-## Структура
-
-- `src/App.svelte` — компонування, гарячі клавіші, перетягування.
-- `src/components/` — `Toolbar`, `FileList`, `Inspector`, `ActionBar`, іконки.
-- `src/lib/queue.svelte.ts` — черга читання й очищення; `settings.svelte.ts` —
-  збережені налаштування; `i18n.svelte.ts` — тексти інтерфейсу двома мовами
-  (повідомлення бекенду перекладає макрос `tr!` у `lib.rs`); `categories.ts` — групування полів; `api.ts` — виклики
-  Tauri; `decoy.ts` — генератор правдоподібних вигаданих метаданих;
-  `demo.ts` — приклади для перегляду в браузері.
-- `src/style.css` — токени світлої/темної тем і базові елементи. Зелений означає
-  дію, бурштиновий — знайдені приватні дані, червоний — помилку.
-- `src-tauri/src/metadata.rs` — ізольований адаптер ExifTool: формати, перевірка,
-  збереження копій, прев’ю, обхід тек; `lib.rs` — команди Tauri.
-- `scripts/` — підготовка ресурсів і запуск інструментів;
-  `src-tauri/tests/fixtures/` — синтетичні зображення для тестів.
-
-Перед публічним релізом також потрібні повний реєстр ліцензій залежностей,
-матриця тестування форматів (ICC, прозорість, анімація, пошкоджені файли),
-підписані інсталятори та перевірка споживання ресурсів на різних ОС.
-Див. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The bundled [ExifTool](https://exiftool.org/) by Phil Harvey and the bundled Perl
+runtime keep their own licenses (Perl Artistic License or GPL). See
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
